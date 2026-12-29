@@ -1,0 +1,185 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export type PandoraItemType = 'skill' | 'agent';
+export type PandoraStatus = 'draft' | 'quarantine' | 'active' | 'archived';
+export type PandoraProvider = 'claude' | 'codex' | 'antigravity' | 'gemini' | 'jarvis' | 'ultron';
+
+export interface PandoraItem {
+  id: string;
+  name: string;
+  type: PandoraItemType;
+  status: PandoraStatus;
+  version: string;
+  description: string;
+  body?: string;
+  tags: string[];
+  triggers: string[];
+  compatibleProviders: string[];
+  modelTier: 'fast' | 'balanced' | 'reasoning';
+  readonly: boolean;
+  tools: string[];
+  skills: string[];
+  area: string;
+  stages: string[];
+  filePath: string;
+  updatedAt: string;
+  quarantineReport?: ScanReport | null;
+}
+
+export interface ScanFinding {
+  rule_id: string;
+  severity: 'low' | 'medium' | 'high';
+  message: string;
+  file: string;
+  line?: number | null;
+  snippet?: string;
+}
+
+export interface ScanReport {
+  safe: boolean;
+  riskLevel: 'clean' | 'low' | 'medium' | 'high';
+  findings: ScanFinding[];
+  executableFiles: string[];
+}
+
+export interface PandoraClientOptions {
+  vault?: string;
+  pythonBin?: string;
+  coreSrcPath?: string;
+}
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CORE_SRC = path.resolve(__dirname, '../../../services/pandora-core/src');
+
+export class PandoraClient {
+  private readonly vault?: string;
+  private readonly pythonBin: string;
+  private readonly coreSrcPath: string;
+
+  constructor(options: PandoraClientOptions = {}) {
+    this.vault = options.vault;
+    this.pythonBin = options.pythonBin ?? (process.platform === 'win32' ? 'python' : 'python3');
+    this.coreSrcPath = options.coreSrcPath ?? DEFAULT_CORE_SRC;
+  }
+
+  private callBridge<T = unknown>(action: string, payload: Record<string, unknown> = {}): T {
+    const req = JSON.stringify({
+      action,
+      payload: {
+        ...(this.vault ? { vault: this.vault } : {}),
+        ...payload,
+      },
+    });
+
+    const env = {
+      ...process.env,
+      PYTHONPATH: this.coreSrcPath,
+      PYTHONIOENCODING: 'utf-8',
+    };
+
+    const proc = spawnSync(this.pythonBin, ['-m', 'pandora_core.bridge'], {
+      input: req,
+      encoding: 'utf-8',
+      env,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+
+    const stdout = (proc.stdout || '').trim();
+    if (!stdout) {
+      throw new Error(proc.stderr || `Pandora bridge failed with exit code ${proc.status}`);
+    }
+
+    const parsed = JSON.parse(stdout) as { ok: boolean; data?: T; error?: string };
+    if (!parsed.ok) {
+      throw new Error(parsed.error || 'Erro desconhecido no Pandora Core.');
+    }
+    return parsed.data as T;
+  }
+
+  init(seedDemo = false) {
+    return this.callBridge<{ vault: string; indexedCount: number; seeded: string[] }>('init', { seedDemo });
+  }
+
+  list(filters: { type?: PandoraItemType; status?: PandoraStatus; tag?: string; limit?: number } = {}) {
+    return this.callBridge<{ count: number; items: PandoraItem[] }>('list', filters);
+  }
+
+  search(query: string, opts: { type?: PandoraItemType; status?: PandoraStatus; limit?: number; full?: boolean } = {}) {
+    return this.callBridge<{ count: number; results: PandoraItem[] }>('search', { query, ...opts });
+  }
+
+  get(id: string) {
+    return this.callBridge<PandoraItem>('get', { id });
+  }
+
+  create(input: {
+    id?: string;
+    name: string;
+    type: PandoraItemType;
+    description: string;
+    body: string;
+    status?: PandoraStatus;
+    tags?: string[];
+    triggers?: string[];
+    modelTier?: 'fast' | 'balanced' | 'reasoning';
+    readonly?: boolean;
+    tools?: string[];
+    skills?: string[];
+    overwrite?: boolean;
+  }) {
+    return this.callBridge<PandoraItem>('create', input);
+  }
+
+  update(id: string, updates: Record<string, unknown>) {
+    return this.callBridge<PandoraItem>('update', { id, updates });
+  }
+
+  delete(id: string) {
+    return this.callBridge<{ deleted: string; type: string }>('delete', { id });
+  }
+
+  clone(source: string, opts: { type?: PandoraItemType; id?: string; overwrite?: boolean } = {}) {
+    return this.callBridge<{ item: PandoraItem; scanReport: ScanReport }>('clone', { source, ...opts });
+  }
+
+  approve(id: string) {
+    return this.callBridge<{ approved: boolean; item: PandoraItem }>('approve', { id });
+  }
+
+  compile(id: string, provider: PandoraProvider, scope: 'global' | 'project' = 'global') {
+    return this.callBridge<{ itemId: string; provider: string; scope: string; files: Array<{ relativePath: string; content: string; mode: string }> }>('compile', {
+      id,
+      provider,
+      scope,
+    });
+  }
+
+  sync(opts: {
+    providers: PandoraProvider[];
+    itemIds?: string[];
+    scope?: 'global' | 'project';
+    projectDir?: string;
+    useSymlink?: boolean;
+    dryRun?: boolean;
+  }) {
+    return this.callBridge<{ dryRun: boolean; count: number; operations: Array<Record<string, unknown>> }>('sync', opts);
+  }
+
+  adopt(opts: { projectDir?: string; dryRun?: boolean; overwrite?: boolean } = {}) {
+    return this.callBridge<{ dryRun: boolean; found: number; adoptedCount: number; skippedCount: number }>('adopt', opts);
+  }
+
+  status(provider?: PandoraProvider) {
+    return this.callBridge<Record<string, unknown>>('status', { provider });
+  }
+
+  doctor() {
+    return this.callBridge<Record<string, unknown>>('doctor');
+  }
+
+  mcpConfig() {
+    return this.callBridge<Record<string, unknown>>('mcp-config');
+  }
+}

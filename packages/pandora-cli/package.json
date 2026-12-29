@@ -1,0 +1,9 @@
+{
+  "name": "@pandora/cli",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "CLI for Pandora by AuronForge",
+  "bin": {
+    "pandora": "./src/cli.ts"
+  }
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Pandora Favicon">
+  <style>
+    .bg { fill: #101419; }
+    .right-face { fill: #0F4C68; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #F5F6F8; }
+      .right-face { fill: #0B3A50; }
+    }
+  </style>
+  <rect class="bg" width="128" height="128" rx="28" />
+  <g transform="translate(12, 12) scale(0.8125)">
+    <path d="M 32 59 L 64 42 L 96 59 L 64 76 Z" fill="#082A3A" />
+    <path d="M 31 58 L 57 44 L 41 35 L 15 49 Z" fill="#00A6E2" />
+    <path d="M 97 58 L 71 44 L 87 35 L 113 49 Z" fill="#00A6E2" />
+    <path d="M 51 18 L 77 18 L 88 32 L 64 64 L 40 32 Z" fill="#FFC400" />
+    <path d="M 32 59 L 64 76 L 64 112 L 32 95 Z" fill="#006B95" />
+    <path class="right-face" d="M 64 76 L 96 59 L 96 95 L 64 112 Z" />
+    <path d="M 32 59 L 62 75 L 45 85 L 15 69 Z" fill="#71D1F6" />
+    <path d="M 96 59 L 66 75 L 83 85 L 113 69 Z" fill="#71D1F6" />
+  </g>
+</svg>

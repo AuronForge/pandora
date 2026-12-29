@@ -1,0 +1,4 @@
+  ╱▼╲    PANDORA  v0.1.0  │  MCP:stdio  │  vault: ~/.pandora
+╲╱═╲╱   by AuronForge  │  Crie uma vez. Equipe todas as IAs.
+ ╲▄╱    adapters: claude · antigravity · codex · jarvis · ultron
+──────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,12 @@
+{
+  "name": "@pandora/sdk",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "TypeScript SDK for Pandora by AuronForge",
+  "exports": {
+    ".": "./src/client.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/client.test.ts"
+  }
+}

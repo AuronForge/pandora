@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from pandora_core import __version__
+from pandora_core.adapters.registry import (
+    adopt_local_vaults,
+    check_sync_status,
+    compile_preview,
+    discover_adopt_candidates,
+    list_providers,
+    sync_items,
+)
+from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.security.scanner import scan_content
+from pandora_core.storage.vault import PandoraVault
+
+
+def create_handler(vault: PandoraVault, web_dist: Path | None = None):
+    class PandoraHTTPHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def _cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+        def _send_json(self, data: Any, status: int = 200) -> None:
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self._cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            return json.loads(raw) if raw.strip() else {}
+
+        def do_OPTIONS(self) -> None:  # noqa: N802
+            self.send_response(204)
+            self._cors_headers()
+            self.end_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            try:
+                if path == "/api/health":
+                    items = vault.list_items(limit=500)
+                    return self._send_json(
+                        {
+                            "status": "ok",
+                            "service": "pandora-core",
+                            "version": __version__,
+                            "vault": str(vault.root),
+                            "counts": {
+                                "total": len(items),
+                                "skills": sum(1 for i in items if i.type == "skill"),
+                                "agents": sum(1 for i in items if i.type == "agent"),
+                                "quarantine": sum(1 for i in items if i.status == "quarantine"),
+                            },
+                        }
+                    )
+
+                if path == "/api/items":
+                    q = (qs.get("q") or [""])[0]
+                    item_type = (qs.get("type") or [None])[0]
+                    status = (qs.get("status") or [None])[0]
+                    tag = (qs.get("tag") or [None])[0]
+                    if q:
+                        items = vault.search_items(q, item_type=item_type, status=status, limit=100)
+                    else:
+                        items = vault.list_items(item_type=item_type, status=status, tag=tag, limit=200)
+                    return self._send_json({"count": len(items), "items": [i.to_dict(include_body=False) for i in items]})
+
+                if path.startswith("/api/items/"):
+                    parts = [p for p in path.split("/") if p]
+                    item_id = parts[2]
+                    if len(parts) == 3:
+                        item = vault.get_item(item_id)
+                        if not item:
+                            return self._send_json({"error": "Item não encontrado."}, status=404)
+                        data = item.to_dict(include_body=True)
+                        data["quarantineReport"] = vault.get_quarantine_report(item.id)
+                        return self._send_json(data)
+                    if len(parts) == 4 and parts[3] == "compile":
+                        provider = (qs.get("provider") or ["claude"])[0]
+                        scope = (qs.get("scope") or ["global"])[0]
+                        return self._send_json(compile_preview(vault, item_id, provider, scope=scope))
+
+                if path == "/api/providers":
+                    return self._send_json({"providers": list_providers()})
+
+                if path == "/api/sync/status":
+                    provider = (qs.get("provider") or [None])[0]
+                    return self._send_json(check_sync_status(vault, provider=provider))
+
+                if path == "/api/adopt/discover":
+                    project_dir = (qs.get("projectDir") or [None])[0]
+                    cands = discover_adopt_candidates(project_dir)
+                    return self._send_json({"count": len(cands), "candidates": cands})
+
+                if path == "/api/mcp/config":
+                    repo_root = Path(__file__).resolve().parents[5]
+                    run_mcp = (repo_root / "services" / "pandora-core" / "run_mcp.py").as_posix()
+                    vault_posix = vault.root.as_posix()
+                    snippet = {
+                        "mcpServers": {
+                            "pandora": {
+                                "command": "python",
+                                "args": [run_mcp, "--vault", vault_posix],
+                            }
+                        }
+                    }
+                    return self._send_json({"vault": vault_posix, "runMcp": run_mcp, "snippet": snippet})
+
+                # Serve static built web UI if available
+                if web_dist and web_dist.exists():
+                    rel = path.lstrip("/") or "index.html"
+                    candidate = (web_dist / rel).resolve()
+                    if not candidate.exists() or candidate.is_dir():
+                        candidate = web_dist / "index.html"
+                    if candidate.exists():
+                        raw = candidate.read_bytes()
+                        mime, _ = mimetypes.guess_type(str(candidate))
+                        self.send_response(200)
+                        self.send_header("Content-Type", mime or "application/octet-stream")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        self.wfile.write(raw)
+                        return
+
+                return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
+            except KeyError as exc:
+                return self._send_json({"error": str(exc)}, status=404)
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, status=400)
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            try:
+                body = self._read_json()
+                if path == "/api/items":
+                    report = scan_content({"ENTRY.md": str(body.get("body", ""))})
+                    item = vault.create_item(
+                        item_id=body.get("id"),
+                        name=str(body["name"]),
+                        item_type=str(body["type"]),
+                        description=str(body.get("description", "")),
+                        body=str(body.get("body", "")),
+                        status=str(body.get("status") or "active"),
+                        version=str(body.get("version") or "1.0.0"),
+                        tags=body.get("tags") or [],
+                        triggers=body.get("triggers") or [],
+                        compatible_providers=body.get("compatibleProviders") or ["all"],
+                        model_tier=str(body.get("modelTier") or "balanced"),
+                        readonly=bool(body.get("readonly", False)),
+                        tools=body.get("tools") or [],
+                        skills=body.get("skills") or [],
+                        area=str(body.get("area") or "custom"),
+                        stages=body.get("stages") or [],
+                        overwrite=bool(body.get("overwrite", False)),
+                    )
+                    return self._send_json({"item": item.to_dict(include_body=True), "scanReport": report.to_dict()}, status=201)
+
+                if path == "/api/clone":
+                    res = clone_into_quarantine(
+                        vault,
+                        str(body["source"]),
+                        item_type=body.get("type"),
+                        item_id=body.get("id"),
+                        overwrite=bool(body.get("overwrite", False)),
+                    )
+                    return self._send_json(res, status=201)
+
+                if path.startswith("/api/items/") and path.endswith("/approve"):
+                    item_id = path.split("/")[3]
+                    item = vault.approve_quarantine(item_id)
+                    return self._send_json({"item": item.to_dict(include_body=True), "approved": True})
+
+                if path == "/api/sync":
+                    res = sync_items(
+                        vault,
+                        providers=[str(p) for p in (body.get("providers") or [])],
+                        item_ids=body.get("itemIds"),
+                        scope=str(body.get("scope") or "global"),
+                        project_dir=body.get("projectDir"),
+                        use_symlink=bool(body.get("useSymlink", False)),
+                        dry_run=bool(body.get("dryRun", False)),
+                    )
+                    return self._send_json(res)
+
+                if path == "/api/adopt":
+                    res = adopt_local_vaults(
+                        vault,
+                        project_dir=body.get("projectDir"),
+                        dry_run=bool(body.get("dryRun", False)),
+                        overwrite=bool(body.get("overwrite", False)),
+                    )
+                    return self._send_json(res)
+
+                if path == "/api/reindex":
+                    count = vault.reindex()
+                    return self._send_json({"indexedCount": count})
+
+                return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
+            except FileExistsError as exc:
+                return self._send_json({"error": str(exc)}, status=409)
+            except PermissionError as exc:
+                return self._send_json({"error": str(exc)}, status=403)
+            except KeyError as exc:
+                return self._send_json({"error": str(exc)}, status=404)
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, status=400)
+
+        def do_PUT(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            try:
+                if path.startswith("/api/items/"):
+                    item_id = path.split("/")[3]
+                    body = self._read_json()
+                    mapped = {
+                        "name": body.get("name"),
+                        "description": body.get("description"),
+                        "body": body.get("body"),
+                        "status": body.get("status"),
+                        "version": body.get("version"),
+                        "tags": body.get("tags"),
+                        "triggers": body.get("triggers"),
+                        "compatible_providers": body.get("compatibleProviders"),
+                        "model_tier": body.get("modelTier"),
+                        "readonly": body.get("readonly"),
+                        "tools": body.get("tools"),
+                        "skills": body.get("skills"),
+                        "area": body.get("area"),
+                        "stages": body.get("stages"),
+                    }
+                    item = vault.update_item(item_id, mapped)
+                    return self._send_json({"item": item.to_dict(include_body=True)})
+                return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
+            except KeyError as exc:
+                return self._send_json({"error": str(exc)}, status=404)
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, status=400)
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path
+            try:
+                if path.startswith("/api/items/"):
+                    item_id = path.split("/")[3]
+                    return self._send_json(vault.delete_item(item_id))
+                return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
+            except KeyError as exc:
+                return self._send_json({"error": str(exc)}, status=404)
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, status=400)
+
+    return PandoraHTTPHandler
+
+
+def serve_http(vault_dir: str | None = None, host: str = "127.0.0.1", port: int = 4320, seed_demo: bool = False) -> None:
+    vault = PandoraVault(vault_dir)
+    vault.init(seed_demo=seed_demo)
+    repo_root = Path(__file__).resolve().parents[5]
+    web_dist = repo_root / "apps" / "pandora-web" / "dist"
+    handler = create_handler(vault, web_dist=web_dist if web_dist.exists() else None)
+    httpd = ThreadingHTTPServer((host, port), handler)
+    print(f"Pandora Core HTTP API rodando em http://{host}:{port} (vault: {vault.root})", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Pandora Core HTTP Server")
+    parser.add_argument("--vault", default=None)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=4320)
+    parser.add_argument("--seed-demo", action="store_true")
+    args = parser.parse_args()
+    serve_http(args.vault, host=args.host, port=args.port, seed_demo=args.seed_demo)
+
+
+if __name__ == "__main__":
+    main()

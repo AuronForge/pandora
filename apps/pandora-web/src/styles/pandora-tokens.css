@@ -1,0 +1,187 @@
+/* ==========================================================================
+   PANDORA by AuronForge — Design Tokens (CSS Custom Properties)
+   Symbol: Pandora Vault (Cofre Aberto & Gema Dourada)
+   100% compatible with AuronForge institutional palette, Ultron, Minerva,
+   Alexandria & Jarvis
+   ========================================================================== */
+
+:root {
+  /* ------------------------------------------------------------------------
+     1. AuronForge Parent DNA (Base Palette — 100% compatible)
+     ------------------------------------------------------------------------ */
+  --ink: #101419;
+  --paper: #f5f6f8;
+  --gold: #ffc400;
+  --gold-hover: #ffda59;
+  --action: #006b95;
+  --action-hover: #075675;
+  --muted: #4b586a;
+  --border: #d8dee6;
+
+  /* ------------------------------------------------------------------------
+     2. Pandora Core Brand Palette (Pandora Vault)
+     ------------------------------------------------------------------------ */
+  --pandora-petrol-950: #082a3a;
+  --pandora-petrol-900: #0b3a50;
+  --pandora-petrol-800: #0f4c68;
+  --pandora-petrol-700: #006b95;
+
+  --pandora-cyan-50: #eaf8ff;
+  --pandora-cyan-200: #a9e4ff;
+  --pandora-cyan-300: #71d1f6;
+  --pandora-cyan-500: #00a6e2;
+
+  --pandora-gold-100: #fff6cc;
+  --pandora-gold-400: #ffda59;
+  --pandora-gold-500: #ffc400;
+  --pandora-gold-700: #9a7000;
+
+  /* Neutral Slate / Graphite Scale (shared across AuronForge AI Hub) */
+  --pandora-neutral-0: #ffffff;
+  --pandora-neutral-50: #f5f6f8;
+  --pandora-neutral-100: #ebeef3;
+  --pandora-neutral-200: #d8dee6;
+  --pandora-neutral-400: #8b98a8;
+  --pandora-neutral-500: #647286;
+  --pandora-neutral-600: #4b586a;
+  --pandora-neutral-700: #344152;
+  --pandora-neutral-800: #202c3b;
+  --pandora-neutral-900: #171e26;
+  --pandora-neutral-950: #101419;
+
+  /* ------------------------------------------------------------------------
+     3. Semantic Vault Lifecycle & Security-by-Default (Quarantine / Scanner)
+     ------------------------------------------------------------------------ */
+  /* Active (Aprovado no Vault, disponível para MCP & Sync) */
+  --pandora-status-active: #10b981;
+  --pandora-status-active-soft: rgba(16, 185, 129, 0.14);
+
+  /* Draft (Criado localmente ou por agente aguardando ativação) */
+  --pandora-status-draft: #f59e0b;
+  --pandora-status-draft-soft: rgba(245, 158, 11, 0.14);
+
+  /* Quarantine (Clonado da internet aguardando auditoria do Security Scanner) */
+  --pandora-status-quarantine: #f97316;
+  --pandora-status-quarantine-soft: rgba(249, 115, 22, 0.15);
+
+  /* Archived (Arquivado / desativado no Vault) */
+  --pandora-status-archived: #647286;
+  --pandora-status-archived-soft: rgba(100, 114, 134, 0.14);
+
+  /* Blocked (Risco crítico / Secret vazado / Prompt Injection detectado) */
+  --pandora-status-blocked: #ef4444;
+  --pandora-status-blocked-soft: rgba(239, 68, 68, 0.14);
+
+  /* ------------------------------------------------------------------------
+     4. Semantic Sync & Drift Engine (Multi-Provider Adapters)
+     ------------------------------------------------------------------------ */
+  --pandora-sync-ok: #10b981;
+  --pandora-sync-ok-soft: rgba(16, 185, 129, 0.14);
+
+  --pandora-sync-running: #00a6e2;
+  --pandora-sync-running-soft: rgba(0, 166, 226, 0.14);
+
+  --pandora-sync-drift: #f59e0b;
+  --pandora-sync-drift-soft: rgba(245, 158, 11, 0.14);
+
+  --pandora-sync-unsynced: #647286;
+  --pandora-sync-unsynced-soft: rgba(100, 114, 134, 0.14);
+
+  /* ------------------------------------------------------------------------
+     5. Semantic Artifact Kinds (Skill, Agent, Pack, Adapter)
+     ------------------------------------------------------------------------ */
+  /* Skill (SKILL.md + scripts + references) */
+  --pandora-kind-skill: #006b95;
+  --pandora-kind-skill-soft: rgba(0, 166, 226, 0.14);
+
+  /* Agent (AGENT.md — persona, model_tier, tools, skills[]) */
+  --pandora-kind-agent: #9a7000;
+  --pandora-kind-agent-soft: rgba(255, 196, 0, 0.18);
+
+  /* Pack (Coleção nomeada de skills + agents por projeto) */
+  --pandora-kind-pack: #059669;
+  --pandora-kind-pack-soft: rgba(16, 185, 129, 0.14);
+
+  /* Adapter (Alvo de compilação: Claude, Antigravity, Codex, Jarvis, Ultron) */
+  --pandora-kind-adapter: #0b3a50;
+  --pandora-kind-adapter-soft: rgba(11, 58, 80, 0.12);
+
+  /* MCP Protocol Accent */
+  --pandora-mcp-active: #00a6e2;
+  --pandora-mcp-active-soft: rgba(0, 166, 226, 0.14);
+
+  /* ------------------------------------------------------------------------
+     6. Typography & Rhythm
+     ------------------------------------------------------------------------ */
+  --pandora-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --pandora-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --pandora-tracking-display: -0.045em;
+  --pandora-tracking-heading: -0.03em;
+  --pandora-tracking-eyebrow: 0.08em;
+  --pandora-measure-editorial: 72ch;
+
+  --pandora-radius-sm: 6px;
+  --pandora-radius-md: 10px;
+  --pandora-radius-lg: 14px;
+  --pandora-radius-pill: 9999px;
+
+  --pandora-grid-size: 44px;
+
+  /* ------------------------------------------------------------------------
+     7. Default Theme: Light Mode (Catálogo, Editor & Preview Compilado)
+     ------------------------------------------------------------------------ */
+  --pandora-bg: var(--pandora-neutral-50);
+  --pandora-surface: var(--pandora-neutral-0);
+  --pandora-surface-elevated: var(--pandora-neutral-100);
+  --pandora-text: var(--pandora-neutral-950);
+  --pandora-text-secondary: var(--pandora-neutral-600);
+  --pandora-text-muted: var(--pandora-neutral-500);
+  --pandora-border: var(--pandora-neutral-200);
+  --pandora-border-strong: var(--pandora-neutral-400);
+  --pandora-accent: var(--pandora-petrol-700);
+  --pandora-accent-hover: var(--action-hover);
+  --pandora-accent-soft: var(--pandora-cyan-50);
+  --pandora-brand-highlight: var(--pandora-gold-500);
+  --pandora-shadow-sm: 0 1px 2px rgba(16, 20, 25, 0.06);
+  --pandora-shadow-md: 0 8px 24px rgba(16, 20, 25, 0.08);
+}
+
+/* --------------------------------------------------------------------------
+   8. Dark Mode (Dev Focus, Vault Inspector, Quarentena & CLI Parity)
+   -------------------------------------------------------------------------- */
+[data-theme="dark"],
+.dark {
+  --pandora-bg: var(--pandora-neutral-950);
+  --pandora-surface: var(--pandora-neutral-900);
+  --pandora-surface-elevated: var(--pandora-neutral-800);
+  --pandora-text: var(--pandora-neutral-50);
+  --pandora-text-secondary: #b8c2ce;
+  --pandora-text-muted: var(--pandora-neutral-400);
+  --pandora-border: var(--pandora-neutral-700);
+  --pandora-border-strong: var(--pandora-neutral-500);
+  --pandora-accent: var(--pandora-cyan-300);
+  --pandora-accent-hover: var(--pandora-cyan-200);
+  --pandora-accent-soft: rgba(0, 166, 226, 0.16);
+  --pandora-brand-highlight: var(--pandora-gold-500);
+
+  /* High-contrast Dark adjustments for Artifact Kinds */
+  --pandora-kind-skill: #71d1f6;
+  --pandora-kind-agent: #ffc400;
+  --pandora-kind-pack: #34d399;
+  --pandora-kind-adapter: #a9e4ff;
+  --pandora-kind-adapter-soft: rgba(169, 228, 255, 0.14);
+
+  --pandora-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --pandora-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* --------------------------------------------------------------------------
+   9. Blueprint Grid Utility (AuronForge DNA — empty states, heroes & setup)
+   -------------------------------------------------------------------------- */
+.pandora-blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(113, 209, 246, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(113, 209, 246, 0.06) 1px, transparent 1px);
+  background-size: var(--pandora-grid-size) var(--pandora-grid-size);
+}

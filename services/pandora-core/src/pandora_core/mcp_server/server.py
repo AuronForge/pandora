@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from pandora_core import __version__
+from pandora_core.adapters.registry import (
+    adopt_local_vaults,
+    check_sync_status,
+    compile_preview,
+    list_providers,
+    sync_items,
+)
+from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.security.scanner import scan_content
+from pandora_core.storage.vault import PandoraVault
+
+
+TOOLS_SPEC: list[dict[str, Any]] = [
+    {
+        "name": "pandora_search",
+        "description": "Busca full-text (BM25) em Skills e Agentes da biblioteca Pandora.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Termo ou pergunta de busca."},
+                "type": {"type": "string", "enum": ["skill", "agent"]},
+                "status": {"type": "string", "enum": ["draft", "quarantine", "active", "archived"]},
+                "limit": {"type": "integer", "default": 10},
+                "detail": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "pandora_list",
+        "description": "Lista Skills e Agentes cadastrados na Pandora.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["skill", "agent"]},
+                "status": {"type": "string", "enum": ["draft", "quarantine", "active", "archived"]},
+                "tag": {"type": "string"},
+                "limit": {"type": "integer", "default": 50},
+            },
+        },
+    },
+    {
+        "name": "pandora_get",
+        "description": "Obtém o conteúdo completo de uma Skill ou Agente, opcionalmente compilado para um provedor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "provider": {"type": "string", "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron"]},
+                "scope": {"type": "string", "enum": ["global", "project"], "default": "global"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_create",
+        "description": "Cria uma nova Skill ou Agente na Pandora (passando pelo Security Scanner).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "type": {"type": "string", "enum": ["skill", "agent"]},
+                "description": {"type": "string"},
+                "body": {"type": "string"},
+                "status": {"type": "string", "enum": ["draft", "active"], "default": "draft"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "triggers": {"type": "array", "items": {"type": "string"}},
+                "model_tier": {"type": "string", "enum": ["fast", "balanced", "reasoning"]},
+                "readonly": {"type": "boolean"},
+                "tools": {"type": "array", "items": {"type": "string"}},
+                "skills": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["name", "type", "description", "body"],
+        },
+    },
+    {
+        "name": "pandora_update",
+        "description": "Atualiza metadados ou instruções de uma Skill ou Agente existente.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "body": {"type": "string"},
+                "status": {"type": "string", "enum": ["draft", "active", "archived"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "triggers": {"type": "array", "items": {"type": "string"}},
+                "model_tier": {"type": "string", "enum": ["fast", "balanced", "reasoning"]},
+                "tools": {"type": "array", "items": {"type": "string"}},
+                "skills": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_delete",
+        "description": "Remove permanentemente uma Skill ou Agente da Pandora.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_clone",
+        "description": "Clona uma Skill ou Agente de URL (GitHub/Gist/raw/local) para a Quarentena com Security Scanner.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "URL GitHub, Gist, raw ou caminho local."},
+                "type": {"type": "string", "enum": ["skill", "agent"]},
+                "id": {"type": "string"},
+                "overwrite": {"type": "boolean", "default": False},
+            },
+            "required": ["source"],
+        },
+    },
+    {
+        "name": "pandora_approve",
+        "description": "Aprova um item em Quarentena (quarantine -> active) após revisão de segurança.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_sync",
+        "description": "Compila e sincroniza Skills/Agentes da Pandora para os Vaults dos provedores de IA.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "providers": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron"]},
+                },
+                "item_ids": {"type": "array", "items": {"type": "string"}},
+                "scope": {"type": "string", "enum": ["global", "project"], "default": "global"},
+                "project_dir": {"type": "string"},
+                "use_symlink": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["providers"],
+        },
+    },
+    {
+        "name": "pandora_status",
+        "description": "Verifica provedores detectados, status de sincronização e drift nos Vaults.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string"},
+            },
+        },
+    },
+]
+
+
+class PandoraMCPServer:
+    def __init__(self, vault: PandoraVault) -> None:
+        self.vault = vault
+        self.vault.ensure_initialized()
+
+    def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        req_id = req.get("id")
+        method = req.get("method", "")
+        params = req.get("params") or {}
+
+        if method == "notifications/initialized":
+            return None
+
+        try:
+            if method == "initialize":
+                result = {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {
+                        "tools": {},
+                        "resources": {},
+                        "prompts": {},
+                    },
+                    "serverInfo": {"name": "pandora", "version": __version__},
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS_SPEC}
+            elif method == "tools/call":
+                result = self._call_tool(params.get("name", ""), params.get("arguments") or {})
+            elif method == "resources/list":
+                result = self._list_resources()
+            elif method == "resources/read":
+                result = self._read_resource(params.get("uri", ""))
+            elif method == "prompts/list":
+                result = {
+                    "prompts": [
+                        {
+                            "name": "pandora_author_skill",
+                            "description": "Guia a criação de uma nova Skill canônica na Pandora.",
+                            "arguments": [{"name": "goal", "description": "Objetivo da skill", "required": True}],
+                        },
+                        {
+                            "name": "pandora_author_agent",
+                            "description": "Guia a criação de um novo Agente canônico na Pandora.",
+                            "arguments": [{"name": "role", "description": "Papel do agente", "required": True}],
+                        },
+                    ]
+                }
+            elif method == "prompts/get":
+                result = self._get_prompt(params.get("name", ""), params.get("arguments") or {})
+            else:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                }
+            return {"jsonrpc": "2.0", "id": req_id, "result": result}
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32000, "message": str(exc)},
+            }
+
+    def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "pandora_search":
+            include_body = args.get("detail", "summary") == "full"
+            items = self.vault.search_items(
+                str(args.get("query", "")),
+                item_type=args.get("type"),
+                status=args.get("status"),
+                limit=int(args.get("limit", 10)),
+            )
+            payload: Any = {"count": len(items), "results": [i.to_dict(include_body=include_body) for i in items]}
+        elif name == "pandora_list":
+            items = self.vault.list_items(
+                item_type=args.get("type"),
+                status=args.get("status"),
+                tag=args.get("tag"),
+                limit=int(args.get("limit", 50)),
+            )
+            payload = {"count": len(items), "items": [i.to_dict(include_body=False) for i in items]}
+        elif name == "pandora_get":
+            item = self.vault.get_item(str(args["id"]))
+            if not item:
+                raise KeyError(f"Item '{args['id']}' não encontrado.")
+            payload = {"item": item.to_dict(include_body=True)}
+            if args.get("provider"):
+                payload["compiled"] = compile_preview(
+                    self.vault, item.id, str(args["provider"]), scope=str(args.get("scope") or "global")
+                )
+        elif name == "pandora_create":
+            report = scan_content({"ENTRY.md": str(args.get("body", ""))})
+            if not report.safe:
+                raise ValueError(f"Security Scanner bloqueou a criação (risco={report.risk_level}): {report.findings[0].message}")
+            item = self.vault.create_item(
+                item_id=args.get("id"),
+                name=str(args["name"]),
+                item_type=str(args["type"]),
+                description=str(args["description"]),
+                body=str(args["body"]),
+                status=str(args.get("status") or "draft"),
+                tags=args.get("tags"),
+                triggers=args.get("triggers"),
+                model_tier=str(args.get("model_tier") or "balanced"),
+                readonly=bool(args.get("readonly", False)),
+                tools=args.get("tools"),
+                skills=args.get("skills"),
+            )
+            payload = {"item": item.to_dict(include_body=True), "scanReport": report.to_dict()}
+        elif name == "pandora_update":
+            item = self.vault.update_item(str(args["id"]), args)
+            payload = {"item": item.to_dict(include_body=True)}
+        elif name == "pandora_delete":
+            payload = self.vault.delete_item(str(args["id"]))
+        elif name == "pandora_clone":
+            payload = clone_into_quarantine(
+                self.vault,
+                str(args["source"]),
+                item_type=args.get("type"),
+                item_id=args.get("id"),
+                overwrite=bool(args.get("overwrite", False)),
+            )
+        elif name == "pandora_approve":
+            item = self.vault.approve_quarantine(str(args["id"]))
+            payload = {"item": item.to_dict(include_body=False), "approved": True}
+        elif name == "pandora_sync":
+            payload = sync_items(
+                self.vault,
+                providers=[str(p) for p in args["providers"]],
+                item_ids=args.get("item_ids"),
+                scope=str(args.get("scope") or "global"),
+                project_dir=args.get("project_dir"),
+                use_symlink=bool(args.get("use_symlink", False)),
+                dry_run=bool(args.get("dry_run", False)),
+            )
+        elif name == "pandora_status":
+            payload = {
+                "vault": str(self.vault.root),
+                "providers": list_providers(),
+                "sync": check_sync_status(self.vault, provider=args.get("provider")),
+                "quarantineCount": len(self.vault.list_items(status="quarantine")),
+            }
+        else:
+            raise ValueError(f"Tool desconhecida: {name}")
+
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+            "isError": False,
+        }
+
+    def _list_resources(self) -> dict[str, Any]:
+        items = self.vault.list_items(status="active", limit=100)
+        resources = [
+            {
+                "uri": "pandora://catalog",
+                "name": "Catálogo Pandora (Skills & Agentes)",
+                "mimeType": "application/json",
+            }
+        ]
+        for item in items:
+            resources.append(
+                {
+                    "uri": f"pandora://{item.type}/{item.id}",
+                    "name": f"[{item.type}] {item.name}",
+                    "description": item.description,
+                    "mimeType": "text/markdown",
+                }
+            )
+        return {"resources": resources}
+
+    def _read_resource(self, uri: str) -> dict[str, Any]:
+        if uri == "pandora://catalog":
+            items = self.vault.list_items(status="active", limit=200)
+            return {
+                "contents": [
+                    {
+                        "uri": uri,
+                        "mimeType": "application/json",
+                        "text": json.dumps([i.to_dict(include_body=False) for i in items], indent=2, ensure_ascii=False),
+                    }
+                ]
+            }
+        if uri.startswith(("pandora://skill/", "pandora://agent/")):
+            slug = uri.split("/", 3)[-1]
+            item = self.vault.get_item(slug)
+            if not item:
+                raise KeyError(f"Recurso não encontrado: {uri}")
+            return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": item.body}]}
+        raise ValueError(f"URI não suportada: {uri}")
+
+    def _get_prompt(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "pandora_author_skill":
+            goal = args.get("goal", "")
+            text = (
+                f"Crie uma Skill canônica da Pandora para o objetivo: '{goal}'.\n"
+                "Inclua: nome claro, descrição concisa, tags, triggers e instruções passo a passo reutilizáveis.\n"
+                "Ao finalizar, salve usando a tool `pandora_create` com `type: 'skill'`."
+            )
+        elif name == "pandora_author_agent":
+            role = args.get("role", "")
+            text = (
+                f"Crie um Agente canônico da Pandora para o papel: '{role}'.\n"
+                "Defina: `model_tier` (fast/balanced/reasoning), `tools`, `skills` vinculadas e System Prompt objetivo.\n"
+                "Ao finalizar, salve usando a tool `pandora_create` com `type: 'agent'`."
+            )
+        else:
+            raise ValueError(f"Prompt desconhecido: {name}")
+        return {"messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+
+
+def serve_stdio(vault_dir: str | None = None) -> None:
+    vault = PandoraVault(vault_dir)
+    server = PandoraMCPServer(vault)
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        resp = server.handle_request(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Pandora MCP Server (stdio)")
+    parser.add_argument("--vault", default=None, help="Diretório do Vault Pandora")
+    args = parser.parse_args()
+    serve_stdio(args.vault)
+
+
+if __name__ == "__main__":
+    main()

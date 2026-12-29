@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="./brand/logos/pandora-horizontal-dark.svg" alt="Pandora by AuronForge" height="72" />
+</p>
+
 # Pandora *by AuronForge*
 
 > **Crie uma vez. Equipe todas as IAs.**  

@@ -1,0 +1,97 @@
+{
+  "brand": {
+    "name": "Pandora",
+    "endorsement": "by AuronForge",
+    "ecosystem": "AuronForge AI Hub",
+    "symbol": "Pandora Vault",
+    "tagline": "Crie uma vez. Equipe todas as IAs.",
+    "role": "Biblioteca Centralizada, Registry e Adaptador Multi-Provedor de Skills e Agentes"
+  },
+  "colors": {
+    "parent": {
+      "ink": "#101419",
+      "paper": "#F5F6F8",
+      "gold": "#FFC400",
+      "goldHover": "#FFDA59",
+      "action": "#006B95",
+      "actionHover": "#075675",
+      "muted": "#4B586A",
+      "border": "#D8DEE6"
+    },
+    "petrol": {
+      "950": "#082A3A",
+      "900": "#0B3A50",
+      "800": "#0F4C68",
+      "700": "#006B95"
+    },
+    "cyan": {
+      "50": "#EAF8FF",
+      "200": "#A9E4FF",
+      "300": "#71D1F6",
+      "500": "#00A6E2"
+    },
+    "gold": {
+      "100": "#FFF6CC",
+      "400": "#FFDA59",
+      "500": "#FFC400",
+      "700": "#9A7000"
+    },
+    "neutral": {
+      "0": "#FFFFFF",
+      "50": "#F5F6F8",
+      "100": "#EBEEF3",
+      "200": "#D8DEE6",
+      "400": "#8B98A8",
+      "500": "#647286",
+      "600": "#4B586A",
+      "700": "#344152",
+      "800": "#202C3B",
+      "900": "#171E26",
+      "950": "#101419"
+    },
+    "semantic": {
+      "lifecycle": {
+        "active": "#10B981",
+        "draft": "#F59E0B",
+        "quarantine": "#F97316",
+        "archived": "#647286",
+        "blocked": "#EF4444"
+      },
+      "sync": {
+        "ok": "#10B981",
+        "running": "#00A6E2",
+        "drift": "#F59E0B",
+        "unsynced": "#647286"
+      },
+      "kinds": {
+        "skill": { "light": "#006B95", "dark": "#71D1F6" },
+        "agent": { "light": "#9A7000", "dark": "#FFC400" },
+        "pack": { "light": "#059669", "dark": "#34D399" },
+        "adapter": { "light": "#0B3A50", "dark": "#A9E4FF" }
+      },
+      "mcp": {
+        "active": "#00A6E2"
+      }
+    }
+  },
+  "typography": {
+    "fontSans": "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    "fontMono": "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "tracking": {
+      "display": "-0.045em",
+      "heading": "-0.03em",
+      "eyebrow": "0.08em"
+    },
+    "measureEditorial": "72ch"
+  },
+  "radii": {
+    "sm": "6px",
+    "md": "10px",
+    "lg": "14px",
+    "pill": "9999px"
+  },
+  "blueprintGrid": {
+    "size": "44px",
+    "lineColor": "rgba(113, 209, 246, 0.06)"
+  }
+}
