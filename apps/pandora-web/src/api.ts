@@ -1,6 +1,45 @@
 export type ItemType = 'skill' | 'agent';
 export type ItemStatus = 'draft' | 'quarantine' | 'active' | 'archived';
-export type ProviderId = 'claude' | 'codex' | 'antigravity' | 'gemini' | 'jarvis' | 'ultron';
+export type ProviderId =
+  | 'claude'
+  | 'codex'
+  | 'antigravity'
+  | 'gemini'
+  | 'jarvis'
+  | 'ultron'
+  | 'cursor'
+  | 'copilot'
+  | 'windsurf';
+
+export interface PandoraPack {
+  id: string;
+  name: string;
+  description: string;
+  skills: string[];
+  agents: string[];
+  providers: ProviderId[];
+  tags: string[];
+  filePath: string;
+  updatedAt: string;
+}
+
+export interface ItemRevision {
+  revisionId: number;
+  itemId: string;
+  version: string;
+  name: string;
+  description: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface SyncDiffData {
+  itemId: string;
+  provider: string;
+  targetPath: string;
+  hasDiff: boolean;
+  diff: string;
+}
 
 export interface ScanFinding {
   rule_id: string;
@@ -64,7 +103,7 @@ export interface HealthData {
   status: string;
   version: string;
   vault: string;
-  counts: { total: number; skills: number; agents: number; quarantine: number };
+  counts: { total: number; skills: number; agents: number; quarantine: number; packs?: number };
 }
 
 const API_BASE = (import.meta.env.VITE_PANDORA_API as string | undefined) || '';
@@ -140,4 +179,43 @@ export const api = {
       body: JSON.stringify({ projectDir: projectDir || undefined }),
     }),
   mcpConfig: () => request<{ vault: string; runMcp: string; snippet: Record<string, unknown> }>('/api/mcp/config'),
+  listPacks: () => request<{ count: number; packs: PandoraPack[] }>('/api/packs'),
+  createPack: (payload: {
+    id?: string;
+    name: string;
+    description: string;
+    skills: string[];
+    agents: string[];
+    providers: ProviderId[];
+  }) =>
+    request<{ pack: PandoraPack }>('/api/packs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePack: (packId: string) =>
+    request<{ deleted: string }>(`/api/packs/${encodeURIComponent(packId)}`, { method: 'DELETE' }),
+  applyPack: (
+    packId: string,
+    payload: { providers?: ProviderId[]; scope: 'global' | 'project'; projectDir?: string; dryRun?: boolean }
+  ) =>
+    request<{ count: number; packId: string; operations: Array<Record<string, unknown>> }>(
+      `/api/packs/${encodeURIComponent(packId)}/apply`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  syncDiff: (itemId: string, provider: string) =>
+    request<SyncDiffData>(
+      `/api/sync/diff?itemId=${encodeURIComponent(itemId)}&provider=${encodeURIComponent(provider)}`
+    ),
+  syncPull: (itemId: string, provider: string) =>
+    request<{ pulled: boolean; item: PandoraItem }>('/api/sync/pull', {
+      method: 'POST',
+      body: JSON.stringify({ itemId, provider }),
+    }),
+  listRevisions: (itemId: string) =>
+    request<{ count: number; revisions: ItemRevision[] }>(`/api/items/${encodeURIComponent(itemId)}/revisions`),
+  rollbackRevision: (itemId: string, revisionId: number) =>
+    request<{ item: PandoraItem; rolledBackTo: number }>(`/api/items/${encodeURIComponent(itemId)}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ revisionId }),
+    }),
 };

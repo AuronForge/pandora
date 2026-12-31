@@ -7,7 +7,43 @@ from typing import Any
 VALID_TYPES = ("skill", "agent")
 VALID_STATUSES = ("draft", "quarantine", "active", "archived")
 VALID_MODEL_TIERS = ("fast", "balanced", "reasoning")
-VALID_PROVIDERS = ("claude", "codex", "antigravity", "gemini", "jarvis", "ultron")
+VALID_PROVIDERS = (
+    "claude",
+    "codex",
+    "antigravity",
+    "gemini",
+    "jarvis",
+    "ultron",
+    "cursor",
+    "copilot",
+    "windsurf",
+)
+
+
+@dataclass
+class PandoraPack:
+    id: str
+    name: str
+    description: str = ""
+    skills: list[str] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)
+    providers: list[str] = field(default_factory=lambda: ["claude", "codex", "antigravity"])
+    tags: list[str] = field(default_factory=list)
+    file_path: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "skills": list(self.skills),
+            "agents": list(self.agents),
+            "providers": list(self.providers),
+            "tags": list(self.tags),
+            "filePath": self.file_path,
+            "updatedAt": self.updated_at,
+        }
 
 
 @dataclass

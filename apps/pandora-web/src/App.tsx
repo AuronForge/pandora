@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDownToLine,
   Box,
   CheckCircle2,
   Copy,
   DownloadCloud,
+  FileDiff,
   FolderSync,
+  History,
+  Layers,
   Moon,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Sun,
@@ -17,16 +22,29 @@ import {
 import {
   api,
   type HealthData,
+  type ItemRevision,
   type ItemType,
   type PandoraItem,
+  type PandoraPack,
   type ProviderId,
   type ProviderInfo,
+  type SyncDiffData,
   type SyncStatusEntry,
 } from './api';
 
-type TabId = 'catalog' | 'sync' | 'quarantine' | 'mcp';
+type TabId = 'catalog' | 'packs' | 'sync' | 'quarantine' | 'mcp';
 
-const ALL_PROVIDERS: ProviderId[] = ['claude', 'codex', 'antigravity', 'gemini', 'jarvis', 'ultron'];
+const ALL_PROVIDERS: ProviderId[] = [
+  'claude',
+  'codex',
+  'antigravity',
+  'gemini',
+  'jarvis',
+  'ultron',
+  'cursor',
+  'copilot',
+  'windsurf',
+];
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -47,9 +65,17 @@ export function App() {
   const [editing, setEditing] = useState<PandoraItem | null>(null);
   const [isNew, setIsNew] = useState(false);
 
-  // Preview compile
+  // Preview compile & revisions
   const [previewProvider, setPreviewProvider] = useState<ProviderId>('claude');
   const [compiledFiles, setCompiledFiles] = useState<Array<{ relativePath: string; content: string; mode: string }>>([]);
+  const [revisions, setRevisions] = useState<ItemRevision[]>([]);
+
+  // Packs
+  const [packs, setPacks] = useState<PandoraPack[]>([]);
+  const [newPackName, setNewPackName] = useState('');
+  const [newPackDesc, setNewPackDesc] = useState('');
+  const [newPackSkills, setNewPackSkills] = useState('');
+  const [newPackAgents, setNewPackAgents] = useState('');
 
   // Providers & sync
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
@@ -58,6 +84,7 @@ export function App() {
   const [projectDir, setProjectDir] = useState('');
   const [useSymlink, setUseSymlink] = useState(false);
   const [syncEntries, setSyncEntries] = useState<SyncStatusEntry[]>([]);
+  const [activeDiff, setActiveDiff] = useState<SyncDiffData | null>(null);
 
   // Clone & quarantine
   const [cloneSource, setCloneSource] = useState('');
@@ -77,13 +104,14 @@ export function App() {
 
   async function refreshAll() {
     try {
-      const [h, listRes, qRes, provRes, syncRes, mcpRes] = await Promise.all([
+      const [h, listRes, qRes, provRes, syncRes, mcpRes, packsRes] = await Promise.all([
         api.health(),
         api.listItems({ q: query, type: typeFilter || undefined }),
         api.listItems({ status: 'quarantine' }),
         api.providers(),
         api.syncStatus(),
         api.mcpConfig(),
+        api.listPacks(),
       ]);
       setHealth(h);
       setItems(listRes.items);
@@ -91,8 +119,9 @@ export function App() {
       setProviders(provRes.providers);
       setSyncEntries(syncRes.entries);
       setMcpData(mcpRes);
+      setPacks(packsRes.packs);
     } catch (err) {
-      notify('err', err instanceof Error ? err.message : 'Falha ao conectar ao Pandora Core (:4320).');
+      notify('err', err instanceof Error ? err.message : 'Falha ao conectar ao Pandora Core (:4305).');
     }
   }
 
@@ -102,14 +131,117 @@ export function App() {
 
   async function openItem(id: string) {
     try {
-      const full = await api.getItem(id);
+      const [full, comp, revRes] = await Promise.all([
+        api.getItem(id),
+        api.compileItem(id, previewProvider, 'project'),
+        api.listRevisions(id),
+      ]);
       setSelectedId(id);
       setEditing(full);
       setIsNew(false);
-      const comp = await api.compileItem(id, previewProvider, 'project');
       setCompiledFiles(comp.files);
+      setRevisions(revRes.revisions);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRollback(itemId: string, revisionId: number) {
+    setBusy(true);
+    try {
+      await api.rollbackRevision(itemId, revisionId);
+      notify('ok', `Item '${itemId}' restaurado para a revisão #${revisionId}.`);
+      await refreshAll();
+      await openItem(itemId);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreatePack() {
+    if (!newPackName.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.createPack({
+        name: newPackName.trim(),
+        description: newPackDesc.trim(),
+        skills: newPackSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        agents: newPackAgents.split(',').map((s) => s.trim()).filter(Boolean),
+        providers: selectedProviders,
+      });
+      notify('ok', `Pack '${res.pack.id}' criado com sucesso.`);
+      setNewPackName('');
+      setNewPackDesc('');
+      setNewPackSkills('');
+      setNewPackAgents('');
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyPack(packId: string, dryRun = false) {
+    setBusy(true);
+    try {
+      const res = await api.applyPack(packId, {
+        scope: syncScope,
+        projectDir: syncScope === 'project' && projectDir.trim() ? projectDir.trim() : undefined,
+        dryRun,
+      });
+      notify(
+        'ok',
+        dryRun
+          ? `Dry-run do Pack '${packId}': ${res.count} arquivo(s) seriam sincronizados.`
+          : `Pack '${packId}' aplicado: ${res.count} arquivo(s) sincronizados.`
+      );
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeletePack(packId: string) {
+    setBusy(true);
+    try {
+      await api.deletePack(packId);
+      notify('ok', `Pack '${packId}' removido.`);
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleShowDiff(itemId: string, provider: string) {
+    setBusy(true);
+    try {
+      const d = await api.syncDiff(itemId, provider);
+      setActiveDiff(d);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePull(itemId: string, provider: string) {
+    setBusy(true);
+    try {
+      const res = await api.syncPull(itemId, provider);
+      notify('ok', `Alterações de '${itemId}' puxadas de '${provider}' para a Pandora (v${res.item.version}).`);
+      setActiveDiff(null);
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -329,6 +461,9 @@ export function App() {
         <button className={`tab-btn ${tab === 'catalog' ? 'active' : ''}`} onClick={() => setTab('catalog')}>
           <Box size={16} /> Catálogo & Editor
         </button>
+        <button className={`tab-btn ${tab === 'packs' ? 'active' : ''}`} onClick={() => setTab('packs')}>
+          <Layers size={16} /> Packs ({packs.length})
+        </button>
         <button className={`tab-btn ${tab === 'sync' ? 'active' : ''}`} onClick={() => setTab('sync')}>
           <FolderSync size={16} /> Provedores & Sync
         </button>
@@ -400,7 +535,8 @@ export function App() {
               <div>
                 <div className="item-row-top" style={{ marginBottom: 14 }}>
                   <h2 style={{ margin: 0 }}>
-                    {isNew ? `Novo ${editing.type === 'skill' ? 'Skill' : 'Agente'}` : editing.name}
+                    {isNew ? `Novo ${editing.type === 'skill' ? 'Skill' : 'Agente'}` : `${editing.name} `}
+                    {!isNew && <span className="badge draft">v{editing.version}</span>}
                   </h2>
                   <div style={{ display: 'flex', gap: 8 }}>
                     {!isNew && (
@@ -533,11 +669,138 @@ export function App() {
                         <pre className="code-box">{cf.content}</pre>
                       </div>
                     ))}
+
+                    <div style={{ marginTop: 20, borderTop: '1px solid var(--pandora-border)', paddingTop: 14 }}>
+                      <h3 style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <History size={15} /> Histórico de Revisões SemVer ({revisions.length})
+                      </h3>
+                      {revisions.length === 0 ? (
+                        <p className="desc">Nenhuma revisão anterior registrada ainda (cada edição cria um snapshot).</p>
+                      ) : (
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Rev</th>
+                              <th>Versão</th>
+                              <th>Motivo</th>
+                              <th>Data</th>
+                              <th>Ação</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {revisions.map((r) => (
+                              <tr key={r.revisionId}>
+                                <td className="mono">#{r.revisionId}</td>
+                                <td className="mono">v{r.version}</td>
+                                <td>{r.reason}</td>
+                                <td className="mono">{r.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                                <td>
+                                  <button
+                                    className="btn"
+                                    disabled={busy}
+                                    onClick={() => void handleRollback(editing.id, r.revisionId)}
+                                  >
+                                    <RotateCcw size={13} /> Restaurar
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {tab === 'packs' && (
+        <div className="card">
+          <h2>Packs (Coleções de Skills & Agentes por Projeto)</h2>
+          <p className="desc" style={{ marginBottom: 14 }}>
+            Agrupe Skills, Agentes e Provedores em perfis reutilizáveis para equipar novos projetos em 1 clique.
+          </p>
+
+          <div className="field-row">
+            <div className="field">
+              <label>Nome do Novo Pack</label>
+              <input
+                placeholder="Ex.: Fullstack TypeScript + AppSec"
+                value={newPackName}
+                onChange={(e) => setNewPackName(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Descrição</label>
+              <input
+                placeholder="Pacote padrão para projetos web..."
+                value={newPackDesc}
+                onChange={(e) => setNewPackDesc(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field-row">
+            <div className="field">
+              <label>Skills (IDs separados por vírgula)</label>
+              <input
+                placeholder="appsec-pr-review, clean-api-designer"
+                value={newPackSkills}
+                onChange={(e) => setNewPackSkills(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Agentes (IDs separados por vírgula)</label>
+              <input
+                placeholder="auronforge-architect"
+                value={newPackAgents}
+                onChange={(e) => setNewPackAgents(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="toolbar" style={{ marginBottom: 18 }}>
+            <button className="btn primary" disabled={busy} onClick={() => void handleCreatePack()}>
+              <Plus size={14} /> Criar Pack
+            </button>
+            <input
+              style={{ flex: 1 }}
+              placeholder="Pasta do projeto alvo para aplicar Packs (opcional)"
+              value={projectDir}
+              onChange={(e) => setProjectDir(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {packs.map((pk) => (
+              <div key={pk.id} className="item-row" style={{ cursor: 'default' }}>
+                <div className="item-row-top">
+                  <div>
+                    <strong>{pk.name}</strong> <span className="desc mono">({pk.id})</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn" disabled={busy} onClick={() => void handleApplyPack(pk.id, true)}>
+                      Simular
+                    </button>
+                    <button className="btn primary" disabled={busy} onClick={() => void handleApplyPack(pk.id, false)}>
+                      <FolderSync size={14} /> Aplicar Pack
+                    </button>
+                    <button className="btn danger" disabled={busy} onClick={() => void handleDeletePack(pk.id)}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+                <p className="desc" style={{ marginBottom: 6 }}>{pk.description}</p>
+                <div className="desc mono">
+                  Skills: [{pk.skills.join(', ')}] · Agentes: [{pk.agents.join(', ')}] · Provedores: [{pk.providers.join(', ')}]
+                </div>
+              </div>
+            ))}
+            {packs.length === 0 && <p className="desc">Nenhum Pack cadastrado ainda.</p>}
+          </div>
         </div>
       )}
 
@@ -622,6 +885,7 @@ export function App() {
                   <th>Modo</th>
                   <th>Status</th>
                   <th>Destino</th>
+                  <th>Ações</th>
                 </tr>
               </thead>
               <tbody>
@@ -634,10 +898,55 @@ export function App() {
                       <span className={`badge ${e.state}`}>{e.state}</span>
                     </td>
                     <td className="mono">{e.targetPath}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => void handleShowDiff(e.itemId, e.provider)}
+                        >
+                          <FileDiff size={13} /> Diff
+                        </button>
+                        {e.state === 'drifted' && (
+                          <button
+                            className="btn gold"
+                            disabled={busy}
+                            onClick={() => void handlePull(e.itemId, e.provider)}
+                          >
+                            <ArrowDownToLine size={13} /> Pull
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          )}
+
+          {activeDiff && (
+            <div style={{ marginTop: 16, borderTop: '1px solid var(--pandora-border)', paddingTop: 14 }}>
+              <div className="item-row-top">
+                <h3 style={{ margin: 0 }}>
+                  Diff: {activeDiff.itemId} ↔ {activeDiff.provider}
+                </h3>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {activeDiff.hasDiff && (
+                    <button
+                      className="btn gold"
+                      disabled={busy}
+                      onClick={() => void handlePull(activeDiff.itemId, activeDiff.provider)}
+                    >
+                      <ArrowDownToLine size={14} /> Puxar p/ Pandora (Pull)
+                    </button>
+                  )}
+                  <button className="btn" onClick={() => setActiveDiff(null)}>
+                    Fechar
+                  </button>
+                </div>
+              </div>
+              <pre className="code-box">{activeDiff.diff || 'Sem diferenças (arquivo sincronizado).'}</pre>
+            </div>
           )}
         </div>
       )}

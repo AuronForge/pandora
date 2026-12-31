@@ -4,7 +4,28 @@ import { fileURLToPath } from 'node:url';
 
 export type PandoraItemType = 'skill' | 'agent';
 export type PandoraStatus = 'draft' | 'quarantine' | 'active' | 'archived';
-export type PandoraProvider = 'claude' | 'codex' | 'antigravity' | 'gemini' | 'jarvis' | 'ultron';
+export type PandoraProvider =
+  | 'claude'
+  | 'codex'
+  | 'antigravity'
+  | 'gemini'
+  | 'jarvis'
+  | 'ultron'
+  | 'cursor'
+  | 'copilot'
+  | 'windsurf';
+
+export interface PandoraPack {
+  id: string;
+  name: string;
+  description: string;
+  skills: string[];
+  agents: string[];
+  providers: string[];
+  tags: string[];
+  filePath: string;
+  updatedAt: string;
+}
 
 export interface PandoraItem {
   id: string;
@@ -181,5 +202,64 @@ export class PandoraClient {
 
   mcpConfig() {
     return this.callBridge<Record<string, unknown>>('mcp-config');
+  }
+
+  listPacks() {
+    return this.callBridge<{ count: number; packs: PandoraPack[] }>('pack-list');
+  }
+
+  createPack(input: {
+    id?: string;
+    name: string;
+    description?: string;
+    skills?: string[];
+    agents?: string[];
+    providers?: PandoraProvider[];
+    tags?: string[];
+    overwrite?: boolean;
+  }) {
+    return this.callBridge<PandoraPack>('pack-create', input);
+  }
+
+  applyPack(
+    packId: string,
+    opts: {
+      providers?: PandoraProvider[];
+      scope?: 'global' | 'project';
+      projectDir?: string;
+      useSymlink?: boolean;
+      dryRun?: boolean;
+    } = {}
+  ) {
+    return this.callBridge<{ dryRun: boolean; count: number; packId: string; operations: Array<Record<string, unknown>> }>(
+      'pack-apply',
+      { packId, ...opts }
+    );
+  }
+
+  deletePack(packId: string) {
+    return this.callBridge<{ deleted: string }>('pack-delete', { packId });
+  }
+
+  diff(id: string, provider: PandoraProvider) {
+    return this.callBridge<{ itemId: string; provider: string; hasDiff: boolean; diff: string; targetPath: string }>(
+      'diff',
+      { id, provider }
+    );
+  }
+
+  pull(id: string, provider: PandoraProvider) {
+    return this.callBridge<{ pulled: boolean; item: PandoraItem; provider: string }>('pull', { id, provider });
+  }
+
+  history(id: string, limit = 25) {
+    return this.callBridge<{ itemId: string; count: number; revisions: Array<Record<string, unknown>> }>('history', {
+      id,
+      limit,
+    });
+  }
+
+  rollback(id: string, revisionId: number) {
+    return this.callBridge<PandoraItem>('rollback', { id, revisionId });
   }
 }

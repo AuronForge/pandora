@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -311,6 +312,107 @@ class UltronAdapter(ProviderAdapter):
         return files
 
 
+class CursorAdapter(ProviderAdapter):
+    name = "cursor"
+    display_name = "Cursor IDE"
+    supports_global = False
+    supports_project = True
+
+    def resolve_root(self, scope: str, project_dir: Path | None = None) -> Path:
+        return (project_dir or Path.cwd()).resolve() / ".cursor"
+
+    def detect_installed(self) -> dict[str, Any]:
+        cursor_home = (Path.home() / ".cursor").resolve()
+        return {
+            "provider": self.name,
+            "displayName": self.display_name,
+            "supportsGlobal": False,
+            "supportsProject": True,
+            "globalRoot": str(cursor_home) if cursor_home.exists() else None,
+            "detected": cursor_home.exists(),
+        }
+
+    def compile(self, item: PandoraItem, scope: str = "project") -> list[CompiledFile]:
+        files: list[CompiledFile] = []
+        if item.type == "skill":
+            meta = {"name": item.id, "description": item.description or item.name}
+            files.append(CompiledFile(relative_path=f"skills/{item.id}/SKILL.md", content=dump_frontmatter(meta, item.body)))
+            for rel, body in item.extra_files.items():
+                files.append(CompiledFile(relative_path=f"skills/{item.id}/{rel}", content=body))
+        else:
+            meta = {
+                "description": item.description or item.name,
+                "alwaysApply": False,
+            }
+            files.append(CompiledFile(relative_path=f"rules/{item.id}.mdc", content=dump_frontmatter(meta, item.body)))
+        return files
+
+
+class CopilotAdapter(ProviderAdapter):
+    name = "copilot"
+    display_name = "GitHub Copilot (VS Code)"
+    supports_global = False
+    supports_project = True
+
+    def resolve_root(self, scope: str, project_dir: Path | None = None) -> Path:
+        return (project_dir or Path.cwd()).resolve() / ".github"
+
+    def detect_installed(self) -> dict[str, Any]:
+        vscode_dir = (Path.home() / ".vscode").resolve()
+        return {
+            "provider": self.name,
+            "displayName": self.display_name,
+            "supportsGlobal": False,
+            "supportsProject": True,
+            "globalRoot": None,
+            "detected": vscode_dir.exists(),
+        }
+
+    def compile(self, item: PandoraItem, scope: str = "project") -> list[CompiledFile]:
+        files: list[CompiledFile] = []
+        if item.type == "skill":
+            meta = {"name": item.id, "description": item.description or item.name}
+            files.append(CompiledFile(relative_path=f"skills/{item.id}/SKILL.md", content=dump_frontmatter(meta, item.body)))
+            for rel, body in item.extra_files.items():
+                files.append(CompiledFile(relative_path=f"skills/{item.id}/{rel}", content=body))
+        else:
+            meta = {
+                "name": item.id,
+                "description": item.description or item.name,
+                "tools": item.tools,
+            }
+            files.append(CompiledFile(relative_path=f"agents/{item.id}.agent.md", content=dump_frontmatter(meta, item.body)))
+        return files
+
+
+class WindsurfAdapter(ProviderAdapter):
+    name = "windsurf"
+    display_name = "Windsurf (Cascade)"
+    supports_global = False
+    supports_project = True
+
+    def resolve_root(self, scope: str, project_dir: Path | None = None) -> Path:
+        return (project_dir or Path.cwd()).resolve() / ".windsurf"
+
+    def detect_installed(self) -> dict[str, Any]:
+        ws_dir = (Path.home() / ".codeium" / "windsurf").resolve()
+        return {
+            "provider": self.name,
+            "displayName": self.display_name,
+            "supportsGlobal": False,
+            "supportsProject": True,
+            "globalRoot": None,
+            "detected": ws_dir.exists(),
+        }
+
+    def compile(self, item: PandoraItem, scope: str = "project") -> list[CompiledFile]:
+        meta = {
+            "trigger": "model_decision",
+            "description": item.description or item.name,
+        }
+        return [CompiledFile(relative_path=f"rules/{item.id}.md", content=dump_frontmatter(meta, item.body))]
+
+
 ADAPTERS: dict[str, ProviderAdapter] = {
     "claude": ClaudeAdapter(),
     "codex": CodexAdapter(),
@@ -318,6 +420,9 @@ ADAPTERS: dict[str, ProviderAdapter] = {
     "gemini": GeminiAdapter(),
     "jarvis": JarvisAdapter(),
     "ultron": UltronAdapter(),
+    "cursor": CursorAdapter(),
+    "copilot": CopilotAdapter(),
+    "windsurf": WindsurfAdapter(),
 }
 
 
@@ -507,6 +612,120 @@ def check_sync_status(vault: PandoraVault, provider: str | None = None) -> dict[
     }
 
 
+def apply_pack(
+    vault: PandoraVault,
+    pack_id: str,
+    *,
+    providers: list[str] | None = None,
+    scope: str = "project",
+    project_dir: str | Path | None = None,
+    use_symlink: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    pack = vault.get_pack(pack_id)
+    if not pack:
+        raise KeyError(f"Pack '{pack_id}' não encontrado.")
+    item_ids = list(dict.fromkeys([*pack.skills, *pack.agents]))
+    target_providers = providers if providers else (pack.providers or ["claude", "codex", "antigravity"])
+    res = sync_items(
+        vault,
+        providers=target_providers,
+        item_ids=item_ids,
+        scope=scope,
+        project_dir=project_dir,
+        use_symlink=use_symlink,
+        dry_run=dry_run,
+    )
+    res["packId"] = pack.id
+    res["packName"] = pack.name
+    res["itemIds"] = item_ids
+    res["providers"] = target_providers
+    return res
+
+
+def compute_sync_diff(vault: PandoraVault, item_id: str, provider: str) -> dict[str, Any]:
+    records = vault.list_sync_records(provider=provider, item_id=item_id)
+    if not records:
+        raise KeyError(f"Nenhum registro de sync encontrado para '{item_id}' em '{provider}'.")
+    item = vault.get_item(item_id)
+    if not item:
+        raise KeyError(f"Item '{item_id}' não encontrado na Pandora.")
+
+    rec = records[0]
+    target = Path(rec["target_path"])
+    adapter = get_adapter(provider)
+    compiled_list = adapter.compile(item, scope=rec["scope"])
+    expected_cf = compiled_list[0]
+    expected_text = expected_cf.content
+
+    if not target.exists():
+        actual_text = ""
+    else:
+        raw = target.read_text(encoding="utf-8", errors="replace")
+        if expected_cf.mode == "managed_block":
+            marker_start = f"<!-- pandora:start:{expected_cf.marker_id or item.id} -->"
+            marker_end = f"<!-- pandora:end:{expected_cf.marker_id or item.id} -->"
+            m = re.search(rf"{re.escape(marker_start)}\n([\s\S]*?)\n{re.escape(marker_end)}", raw)
+            actual_text = m.group(1) if m else raw
+        else:
+            actual_text = raw
+
+    diff_lines = list(
+        difflib.unified_diff(
+            expected_text.splitlines(keepends=False),
+            actual_text.splitlines(keepends=False),
+            fromfile=f"pandora/{item.id} (v{item.version})",
+            tofile=f"{provider}:{target.name}",
+            lineterm="",
+        )
+    )
+    return {
+        "itemId": item.id,
+        "provider": provider,
+        "targetPath": str(target),
+        "hasDiff": len(diff_lines) > 0,
+        "diff": "\n".join(diff_lines),
+        "expected": expected_text,
+        "actual": actual_text,
+    }
+
+
+def pull_drifted_item(vault: PandoraVault, item_id: str, provider: str) -> dict[str, Any]:
+    diff_info = compute_sync_diff(vault, item_id, provider)
+    actual_text = diff_info["actual"]
+    if not actual_text.strip():
+        raise ValueError(f"Arquivo de destino vazio ou ausente em '{diff_info['targetPath']}'.")
+
+    meta, body = parse_frontmatter(actual_text)
+    new_body = body.strip() if body.strip() else actual_text.strip()
+    updates: dict[str, Any] = {"body": new_body}
+    if meta.get("description"):
+        updates["description"] = str(meta["description"])
+
+    updated = vault.update_item(item_id, updates, reason=f"pull-from-{provider}")
+    # Re-record sync hash with current target file so status becomes synced again
+    target = Path(diff_info["targetPath"])
+    records = vault.list_sync_records(provider=provider, item_id=item_id)
+    if records and target.exists():
+        rec = records[0]
+        vault.record_sync(
+            item_id=updated.id,
+            item_type=updated.type,
+            provider=provider,
+            scope=rec["scope"],
+            target_root=rec["target_root"],
+            target_path=str(target),
+            sync_mode=rec["sync_mode"],
+            content_hash=sha256_text(actual_text),
+        )
+    return {
+        "pulled": True,
+        "item": updated.to_dict(include_body=True),
+        "provider": provider,
+        "targetPath": diff_info["targetPath"],
+    }
+
+
 def discover_adopt_candidates(
     project_dir: str | Path | None = None,
     *,
@@ -531,6 +750,8 @@ def discover_adopt_candidates(
                 ("antigravity", "skill", proj / ".agents" / "skills"),
                 ("claude", "skill", proj / ".claude" / "skills"),
                 ("claude", "agent", proj / ".claude" / "agents"),
+                ("cursor", "skill", proj / ".cursor" / "skills"),
+                ("copilot", "skill", proj / ".github" / "skills"),
                 ("jarvis", "skill", proj / "skills"),
             ]
         )

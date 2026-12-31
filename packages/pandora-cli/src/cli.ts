@@ -56,12 +56,17 @@ function printHelp() {
     clone <url>   Clona de GitHub/Gist/URL/pasta para Quarentena + Security Scanner
     approve <id>  Aprova item da Quarentena (quarantine -> active)
     adopt         Importa skills/agentes dos Vaults locais existentes (--project <dir> --dry-run)
-    compile <id>  Mostra preview compilado (--provider claude|codex|antigravity|gemini|jarvis|ultron)
-    sync          Sincroniza para provedores (--providers claude,codex,antigravity,gemini,jarvis,ultron --scope global|project --project <dir> --symlink --dry-run)
+    compile <id>  Mostra preview compilado (--provider claude|codex|antigravity|gemini|jarvis|ultron|cursor|copilot|windsurf)
+    sync          Sincroniza para provedores (--providers ... --scope global|project --project <dir> --symlink --dry-run)
+    pack          Gerencia coleções: pack list | create --name "..." --skills a,b --agents c | apply <id> | rm <id>
+    diff <id>     Mostra diff entre Pandora e o Vault do provedor (--provider <p>)
+    pull <id>     Puxa edição manual do Vault do provedor de volta para a Pandora (--provider <p>)
+    history <id>  Exibe histórico de revisões SemVer do item
+    rollback <id> Restaura uma revisão anterior (--rev <id>)
     status        Exibe provedores detectados, sincronizações e drift
     mcp-config    Gera snippet JSON pronto para configurar o MCP da Pandora
     doctor        Diagnóstico completo do Vault, índice e provedores
-    ui            Sobe o servidor HTTP local do Core (porta 4320)
+    ui            Sobe o servidor HTTP local do Core (porta 4305)
 `);
 }
 
@@ -211,6 +216,95 @@ function main() {
       console.log(JSON.stringify(res, null, 2));
       return;
     }
+    case 'pack': {
+      const sub = positional[1] || 'list';
+      if (sub === 'list') {
+        console.log(JSON.stringify(client.listPacks(), null, 2));
+        return;
+      }
+      if (sub === 'create') {
+        const name = strFlag(flags, 'name');
+        if (!name) throw new Error('Informe --name para criar o pack.');
+        const skills = (strFlag(flags, 'skills') || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const agents = (strFlag(flags, 'agents') || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const providers = (strFlag(flags, 'providers') || 'claude,codex,antigravity')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean) as PandoraProvider[];
+        console.log(
+          JSON.stringify(
+            client.createPack({
+              id: strFlag(flags, 'id'),
+              name,
+              description: strFlag(flags, 'desc') || '',
+              skills,
+              agents,
+              providers,
+            }),
+            null,
+            2
+          )
+        );
+        return;
+      }
+      if (sub === 'apply') {
+        const packId = positional[2];
+        if (!packId) throw new Error('Informe o <packId> para aplicar.');
+        const rawProv = strFlag(flags, 'providers');
+        const providers = rawProv
+          ? (rawProv.split(',').map((s) => s.trim()).filter(Boolean) as PandoraProvider[])
+          : undefined;
+        console.log(
+          JSON.stringify(
+            client.applyPack(packId, {
+              providers,
+              scope: (strFlag(flags, 'scope') || 'project') as 'global' | 'project',
+              projectDir: strFlag(flags, 'project'),
+              useSymlink: boolFlag(flags, 'symlink'),
+              dryRun: boolFlag(flags, 'dry-run'),
+            }),
+            null,
+            2
+          )
+        );
+        return;
+      }
+      if (sub === 'rm' || sub === 'delete') {
+        const packId = positional[2];
+        if (!packId) throw new Error('Informe o <packId> para remover.');
+        console.log(JSON.stringify(client.deletePack(packId), null, 2));
+        return;
+      }
+      throw new Error(`Subcomando pack desconhecido: ${sub}`);
+    }
+    case 'diff': {
+      const id = positional[1];
+      const provider = (strFlag(flags, 'provider') || 'claude') as PandoraProvider;
+      if (!id) throw new Error('Informe o <id> do item.');
+      const res = client.diff(id, provider);
+      console.log(asJson ? JSON.stringify(res, null, 2) : res.diff || 'Sem diferenças (sincronizado).');
+      return;
+    }
+    case 'pull': {
+      const id = positional[1];
+      const provider = (strFlag(flags, 'provider') || 'claude') as PandoraProvider;
+      if (!id) throw new Error('Informe o <id> do item.');
+      console.log(JSON.stringify(client.pull(id, provider), null, 2));
+      return;
+    }
+    case 'history': {
+      const id = positional[1];
+      if (!id) throw new Error('Informe o <id> do item.');
+      console.log(JSON.stringify(client.history(id), null, 2));
+      return;
+    }
+    case 'rollback': {
+      const id = positional[1];
+      const rev = Number(strFlag(flags, 'rev'));
+      if (!id || !rev) throw new Error('Informe <id> e --rev <numero>.');
+      console.log(JSON.stringify(client.rollback(id, rev), null, 2));
+      return;
+    }
     case 'status': {
       console.log(JSON.stringify(client.status(strFlag(flags, 'provider') as PandoraProvider | undefined), null, 2));
       return;
@@ -224,7 +318,7 @@ function main() {
       return;
     }
     case 'ui': {
-      const port = strFlag(flags, 'port') || '4320';
+      const port = strFlag(flags, 'port') || '4305';
       const runHttp = path.join(REPO_ROOT, 'services', 'pandora-core', 'run_http.py');
       const pyArgs = [runHttp, '--port', port];
       if (vault) pyArgs.push('--vault', vault);

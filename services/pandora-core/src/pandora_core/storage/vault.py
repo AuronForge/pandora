@@ -13,11 +13,19 @@ from typing import Any, Iterator
 from pandora_core.domain.models import (
     OriginInfo,
     PandoraItem,
+    PandoraPack,
     VALID_MODEL_TIERS,
     VALID_STATUSES,
     VALID_TYPES,
 )
 from pandora_core.parser.frontmatter import dump_frontmatter, parse_frontmatter, slugify
+
+
+def bump_patch_semver(version: str) -> str:
+    parts = (version or "1.0.0").strip().split(".")
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        return f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
+    return "1.0.1"
 
 
 def utc_now() -> str:
@@ -153,6 +161,18 @@ class PandoraVault:
                     item_id TEXT PRIMARY KEY,
                     report_json TEXT NOT NULL,
                     scanned_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS item_revisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL
                 );
                 """
             )
@@ -504,11 +524,14 @@ class PandoraVault:
             results = [i for i in results if i.status == status]
         return results[: int(limit)]
 
-    def update_item(self, item_id: str, updates: dict[str, Any]) -> PandoraItem:
+    def update_item(self, item_id: str, updates: dict[str, Any], *, reason: str = "edit") -> PandoraItem:
         self.ensure_initialized()
         existing = self.get_item(item_id)
         if not existing:
             raise KeyError(f"Item '{item_id}' não encontrado na Pandora.")
+
+        # Save revision snapshot before mutating
+        self._save_revision(existing, reason=reason)
 
         old_dir = Path(existing.file_path).parent
         new_status = str(updates.get("status") or existing.status)
@@ -527,6 +550,9 @@ class PandoraVault:
         if "extra_files" in updates and isinstance(updates["extra_files"], dict):
             extra_files.update(updates["extra_files"])
 
+        explicit_ver = updates.get("version")
+        next_version = str(explicit_ver) if explicit_ver and str(explicit_ver) != existing.version else bump_patch_semver(existing.version)
+
         return self.create_item(
             item_id=existing.id,
             name=str(updates.get("name") if updates.get("name") is not None else existing.name),
@@ -534,7 +560,7 @@ class PandoraVault:
             description=str(updates.get("description") if updates.get("description") is not None else existing.description),
             body=str(updates.get("body") if updates.get("body") is not None else existing.body),
             status=new_status,
-            version=str(updates.get("version") or existing.version),
+            version=next_version,
             tags=updates["tags"] if "tags" in updates and updates["tags"] is not None else existing.tags,
             triggers=updates["triggers"] if "triggers" in updates and updates["triggers"] is not None else existing.triggers,
             compatible_providers=(
@@ -552,6 +578,153 @@ class PandoraVault:
             extra_files=extra_files,
             overwrite=True,
         )
+
+    def _save_revision(self, item: PandoraItem, *, reason: str = "edit") -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO item_revisions (item_id, version, name, description, body, snapshot_json, reason, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.id,
+                    item.version,
+                    item.name,
+                    item.description,
+                    item.body,
+                    json.dumps(item.to_dict(include_body=True), ensure_ascii=False),
+                    reason,
+                    utc_now(),
+                ),
+            )
+
+    def list_revisions(self, item_id: str, limit: int = 25) -> list[dict[str, Any]]:
+        self.ensure_initialized()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, item_id, version, name, description, reason, created_at
+                FROM item_revisions
+                WHERE item_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (slugify(item_id), int(limit)),
+            ).fetchall()
+        return [
+            {
+                "revisionId": r["id"],
+                "itemId": r["item_id"],
+                "version": r["version"],
+                "name": r["name"],
+                "description": r["description"],
+                "reason": r["reason"],
+                "createdAt": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def rollback_revision(self, item_id: str, revision_id: int) -> PandoraItem:
+        self.ensure_initialized()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT snapshot_json FROM item_revisions WHERE id = ? AND item_id = ?",
+                (int(revision_id), slugify(item_id)),
+            ).fetchone()
+        if not row:
+            raise KeyError(f"Revisão #{revision_id} não encontrada para '{item_id}'.")
+        snap = json.loads(row["snapshot_json"])
+        return self.update_item(
+            item_id,
+            {
+                "name": snap.get("name"),
+                "description": snap.get("description"),
+                "body": snap.get("body"),
+                "tags": snap.get("tags"),
+                "triggers": snap.get("triggers"),
+                "model_tier": snap.get("modelTier"),
+                "readonly": snap.get("readonly"),
+                "tools": snap.get("tools"),
+                "skills": snap.get("skills"),
+                "area": snap.get("area"),
+                "stages": snap.get("stages"),
+            },
+            reason=f"rollback-to-rev-{revision_id}",
+        )
+
+    # ---------------- Packs (Collections) ----------------
+
+    def _pack_path(self, pack_id: str) -> Path:
+        return self.packs_dir / f"{slugify(pack_id)}.json"
+
+    def create_pack(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        skills: list[str] | None = None,
+        agents: list[str] | None = None,
+        providers: list[str] | None = None,
+        tags: list[str] | None = None,
+        pack_id: str | None = None,
+        overwrite: bool = False,
+    ) -> PandoraPack:
+        self.ensure_initialized()
+        slug = slugify(pack_id or name)
+        path = self._pack_path(slug)
+        if path.exists() and not overwrite:
+            raise FileExistsError(f"Pack '{slug}' já existe.")
+        pack = PandoraPack(
+            id=slug,
+            name=name.strip(),
+            description=description.strip(),
+            skills=[slugify(s) for s in (skills or []) if str(s).strip()],
+            agents=[slugify(a) for a in (agents or []) if str(a).strip()],
+            providers=[str(p).strip().lower() for p in (providers or ["claude", "codex", "antigravity"]) if str(p).strip()],
+            tags=[str(t).strip() for t in (tags or []) if str(t).strip()],
+            file_path=str(path),
+            updated_at=utc_now(),
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(pack.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return pack
+
+    def get_pack(self, pack_id: str) -> PandoraPack | None:
+        self.ensure_initialized()
+        path = self._pack_path(pack_id)
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return PandoraPack(
+            id=str(data.get("id") or path.stem),
+            name=str(data.get("name") or path.stem),
+            description=str(data.get("description") or ""),
+            skills=[str(x) for x in (data.get("skills") or [])],
+            agents=[str(x) for x in (data.get("agents") or [])],
+            providers=[str(x) for x in (data.get("providers") or [])],
+            tags=[str(x) for x in (data.get("tags") or [])],
+            file_path=str(path),
+            updated_at=str(data.get("updatedAt") or ""),
+        )
+
+    def list_packs(self) -> list[PandoraPack]:
+        self.ensure_initialized()
+        packs: list[PandoraPack] = []
+        if not self.packs_dir.exists():
+            return packs
+        for p in sorted(self.packs_dir.glob("*.json")):
+            found = self.get_pack(p.stem)
+            if found:
+                packs.append(found)
+        return packs
+
+    def delete_pack(self, pack_id: str) -> dict[str, Any]:
+        self.ensure_initialized()
+        path = self._pack_path(pack_id)
+        if not path.exists():
+            raise KeyError(f"Pack '{pack_id}' não encontrado.")
+        path.unlink()
+        return {"deleted": slugify(pack_id)}
 
     def delete_item(self, item_id: str) -> dict[str, Any]:
         self.ensure_initialized()
@@ -725,4 +898,16 @@ class PandoraVault:
             if self.get_item(demo["item_id"]) is None:
                 self.create_item(**demo)
                 seeded.append(demo["item_id"])
+        if self.get_pack("auronforge-starter") is None:
+            self.create_pack(
+                pack_id="auronforge-starter",
+                name="AuronForge Starter Pack",
+                description="Conjunto inicial de AppSec, API Design e Arquitetura AuronForge para novos projetos.",
+                skills=["appsec-pr-review", "clean-api-designer"],
+                agents=["auronforge-architect"],
+                providers=["claude", "codex", "antigravity", "jarvis", "ultron"],
+                tags=["auronforge", "starter"],
+                overwrite=True,
+            )
+            seeded.append("pack:auronforge-starter")
         return seeded

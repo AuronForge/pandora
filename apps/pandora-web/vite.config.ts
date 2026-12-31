@@ -7,7 +7,7 @@ export default defineConfig({
     port: 5175,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:4320',
+        target: 'http://127.0.0.1:4305',
         changeOrigin: true,
       },
     },

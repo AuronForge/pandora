@@ -7,8 +7,11 @@ from pathlib import Path
 
 from pandora_core.adapters.registry import (
     adopt_local_vaults,
+    apply_pack,
     check_sync_status,
     compile_preview,
+    compute_sync_diff,
+    pull_drifted_item,
     sync_items,
 )
 from pandora_core.cloner.fetcher import clone_into_quarantine
@@ -157,6 +160,48 @@ class PandoraCoreTests(unittest.TestCase):
         rep = scan_content({"SKILL.md": "# Safe Skill\nSiga boas práticas de código limpo."})
         self.assertTrue(rep.safe)
         self.assertEqual(rep.risk_level, "clean")
+
+    def test_wave2_adapters_packs_diff_pull_and_rollback(self) -> None:
+        # 1. Test new IDE adapters: cursor, copilot, windsurf
+        wave2_providers = ["cursor", "copilot", "windsurf"]
+        res = sync_items(self.vault, providers=wave2_providers, scope="project", project_dir=self.project_dir)
+        self.assertGreaterEqual(res["count"], 6)
+        self.assertTrue((self.project_dir / ".cursor" / "rules" / "auronforge-architect.mdc").exists())
+        self.assertTrue((self.project_dir / ".github" / "agents" / "auronforge-architect.agent.md").exists())
+        self.assertTrue((self.project_dir / ".windsurf" / "rules" / "appsec-pr-review.md").exists())
+
+        # 2. Test Packs create + apply
+        pack = self.vault.create_pack(
+            name="Security & Web Pack",
+            description="Pack de segurança",
+            skills=["appsec-pr-review"],
+            agents=["auronforge-architect"],
+            providers=["claude", "cursor"],
+        )
+        applied = apply_pack(self.vault, pack.id, scope="project", project_dir=self.project_dir)
+        self.assertGreaterEqual(applied["count"], 4)
+
+        # 3. Test Drift Diff + Pull bidirectional
+        claude_skill = self.project_dir / ".claude" / "skills" / "appsec-pr-review" / "SKILL.md"
+        claude_skill.write_text(
+            claude_skill.read_text(encoding="utf-8") + "\n5. Nova regra adicionada no Claude.\n",
+            encoding="utf-8",
+        )
+        diff = compute_sync_diff(self.vault, "appsec-pr-review", "claude")
+        self.assertTrue(diff["hasDiff"])
+        self.assertIn("Nova regra adicionada no Claude", diff["diff"])
+
+        pulled = pull_drifted_item(self.vault, "appsec-pr-review", "claude")
+        self.assertTrue(pulled["pulled"])
+        self.assertEqual(pulled["item"]["version"], "1.0.1")
+        self.assertIn("Nova regra adicionada no Claude", pulled["item"]["body"])
+
+        # 4. Test Revision History + Rollback
+        revs = self.vault.list_revisions("appsec-pr-review")
+        self.assertGreaterEqual(len(revs), 1)
+        rolled = self.vault.rollback_revision("appsec-pr-review", revs[0]["revisionId"])
+        self.assertEqual(rolled.version, "1.0.2")
+        self.assertNotIn("Nova regra adicionada no Claude", rolled.body)
 
 
 if __name__ == "__main__":

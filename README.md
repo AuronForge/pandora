@@ -46,7 +46,7 @@ A **Pandora** atua como **Fonte Única de Verdade (SSOT)** para suas **Skills** 
 | Módulo | Stack | Responsabilidade |
 | :--- | :---: | :--- |
 | `contracts/` | JSON Schema | Contratos canônicos de `Skill` e `Agent`. |
-| `services/pandora-core/` | Python 3.11+ | Domínio, Storage Markdown+YAML + SQLite FTS5, Adaptadores, Security Scanner, Clonador, **MCP Server (`stdio`)**, API REST local (`:4320`) e JSON Bridge. |
+| `services/pandora-core/` | Python 3.11+ | Domínio, Storage Markdown+YAML + SQLite FTS5, Adaptadores, Security Scanner, Clonador, **MCP Server (`stdio`)**, API REST local (`:4305`) e JSON Bridge. |
 | `packages/pandora-sdk/` | TypeScript (Node 22+) | SDK tipado para consumir a Pandora via Bridge. |
 | `packages/pandora-cli/` | TypeScript (Node 22+) | CLI `pandora` (`init`, `list`, `search`, `show`, `create`, `edit`, `rm`, `clone`, `approve`, `adopt`, `compile`, `sync`, `status`, `mcp-config`, `doctor`, `ui`). |
 | `apps/pandora-web/` | React + Vite + TS | Interface Web local com catálogo, editor, preview compilado por provedor, Sync/Adopt, Quarentena e MCP Setup. |
@@ -74,15 +74,15 @@ cd pandora
 node --experimental-strip-types packages\pandora-cli\src\cli.ts init --vault .\.pandora-demo --seed-demo
 ```
 
-### 3. Compilar e abrir a Interface Web + API local (`:4320`)
+### 3. Compilar e abrir a Interface Web + API local (`:4305`)
 ```powershell
 cd apps\pandora-web
 npm.cmd install
 npm.cmd run build
 cd ..\..
-python services\pandora-core\run_http.py --vault .\.pandora-demo --host 127.0.0.1 --port 4320
+python services\pandora-core\run_http.py --vault .\.pandora-demo --host 127.0.0.1 --port 4305
 ```
-Acesse **`http://127.0.0.1:4320`** no navegador.
+Acesse **`http://127.0.0.1:4305`** no navegador.
 
 ### 4. Conectar o Servidor MCP (`stdio`)
 Gere o snippet pronto com os caminhos exatos da sua máquina:

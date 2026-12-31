@@ -7,9 +7,12 @@ from typing import Any
 
 from pandora_core.adapters.registry import (
     adopt_local_vaults,
+    apply_pack,
     check_sync_status,
     compile_preview,
+    compute_sync_diff,
     list_providers,
+    pull_drifted_item,
     sync_items,
 )
 from pandora_core.cloner.fetcher import clone_into_quarantine
@@ -135,6 +138,43 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 }
             }
         }
+    if action == "pack-list":
+        packs = vault.list_packs()
+        return {"count": len(packs), "packs": [p.to_dict() for p in packs]}
+    if action == "pack-create":
+        pack = vault.create_pack(
+            pack_id=payload.get("id"),
+            name=str(payload["name"]),
+            description=str(payload.get("description") or ""),
+            skills=payload.get("skills") or [],
+            agents=payload.get("agents") or [],
+            providers=payload.get("providers") or ["claude", "codex", "antigravity"],
+            tags=payload.get("tags") or [],
+            overwrite=bool(payload.get("overwrite", True)),
+        )
+        return pack.to_dict()
+    if action == "pack-apply":
+        return apply_pack(
+            vault,
+            str(payload["packId"]),
+            providers=payload.get("providers"),
+            scope=str(payload.get("scope") or "project"),
+            project_dir=payload.get("projectDir"),
+            use_symlink=bool(payload.get("useSymlink", False)),
+            dry_run=bool(payload.get("dryRun", False)),
+        )
+    if action == "pack-delete":
+        return vault.delete_pack(str(payload["packId"]))
+    if action == "diff":
+        return compute_sync_diff(vault, str(payload["id"]), str(payload["provider"]))
+    if action == "pull":
+        return pull_drifted_item(vault, str(payload["id"]), str(payload["provider"]))
+    if action == "history":
+        revs = vault.list_revisions(str(payload["id"]), limit=int(payload.get("limit", 25)))
+        return {"itemId": payload["id"], "count": len(revs), "revisions": revs}
+    if action == "rollback":
+        item = vault.rollback_revision(str(payload["id"]), int(payload["revisionId"]))
+        return item.to_dict(include_body=True)
     raise ValueError(f"Ação bridge desconhecida: {action}")
 
 

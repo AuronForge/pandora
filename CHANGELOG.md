@@ -1,8 +1,17 @@
 # Changelog — Pandora *by AuronForge*
 
-## [0.0.1] - 2026-12-29 (Beta — Onda 1 / MVP)
+## [0.0.1] - 2026-12-31 (Beta — Ondas 1 & 2)
 
-### Added
+### Added (Onda 2)
+- **Collections / Packs por Projeto:** CRUD de Packs (`packs/*.json`) agrupando `skills[]`, `agents[]` e `providers[]`, pack demo `auronforge-starter`, aba **Packs** na Web UI, comandos `pandora pack` na CLI e tools MCP (`pandora_pack_list`, `pandora_pack_create`, `pandora_pack_apply`).
+- **Novos Adaptadores de IDE (total de 9 provedores):** **Cursor IDE** (`.cursor/skills/` + `.cursor/rules/*.mdc`), **GitHub Copilot (VS Code)** (`.github/skills/` + `.github/agents/*.agent.md`) e **Windsurf** (`.windsurf/rules/*.md`).
+- **Drift Bidirecional (Diff & Pull):** diff unificado linha a linha (`pandora diff`, `pandora_diff`) e importação de edições manuais do provedor de volta para a Pandora (`pandora pull`, `pandora_pull`, botões **Diff** e **Pull** na Web UI).
+- **Versionamento SemVer & Histórico com Rollback:** snapshots automáticos em `item_revisions`, incremento patch SemVer, visualização de histórico e restauração em 1 clique (`pandora history`, `pandora rollback`, `pandora_history`).
+
+### Changed
+- **Porta padrão oficial:** alterada de `4320` para **`4305`** no servidor HTTP (`run_http.py`), CLI (`pandora ui`), proxy Vite e documentação.
+
+### Added (Onda 1 — MVP)
 - **Core Python (`services/pandora-core`):** Vault Local-First em Markdown + YAML frontmatter (`SKILL.md` / `AGENT.md`), índice SQLite FTS5 reconstruível e CRUD completo.
 - **Motor de Adaptadores (6 provedores):** **Claude CLI**, **ChatGPT/Codex**, **Antigravity (`agy`)**, **Gemini CLI**, **Jarvis** e **Ultron** com Cópia Gerenciada (SHA-256), detecção de *drift*, flag opcional `--symlink` e `adopt` de vaults locais.
 - **Clonagem & Quarentena de Segurança:** importação de GitHub (repo/tree/blob), Gist, URL raw e diretórios locais com **Security Scanner** (secrets, comandos destrutivos, prompt injection e arquivos executáveis) e fluxo de aprovação explícita.

@@ -224,7 +224,7 @@ pandora/
     └── pandora-web/             # React + Vite + TypeScript — Interface Web Local (consome API do Core)
 ```
 
-- **`services/pandora-core` (Python 3.11+):** Dono único do domínio, pronto para IA, RAG/Embeddings (Onda 3), MCP `stdio` (zero dependências obrigatórias para o MVP), API REST local (`127.0.0.1:4320`) e ponte JSON (`bridge.py`) para a CLI/SDK.
+- **`services/pandora-core` (Python 3.11+):** Dono único do domínio, pronto para IA, RAG/Embeddings (Onda 3), MCP `stdio` (zero dependências obrigatórias para o MVP), API REST local (`127.0.0.1:4305`) e ponte JSON (`bridge.py`) para a CLI/SDK.
 - **`packages/pandora-cli` & `packages/pandora-sdk` (TypeScript / Node 22+):** CLI moderna e tipada com suporte completo a PowerShell, CMD e Bash.
 - **`apps/pandora-web` (React + Vite + TypeScript):** SPA rápida e moderna conectada à API local do `pandora-core` (com design system próprio da Pandora alinhado ao AuronForge AI Hub).
 

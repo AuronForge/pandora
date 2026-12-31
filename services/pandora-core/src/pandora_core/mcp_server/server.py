@@ -8,9 +8,12 @@ from typing import Any
 from pandora_core import __version__
 from pandora_core.adapters.registry import (
     adopt_local_vaults,
+    apply_pack,
     check_sync_status,
     compile_preview,
+    compute_sync_diff,
     list_providers,
+    pull_drifted_item,
     sync_items,
 )
 from pandora_core.cloner.fetcher import clone_into_quarantine
@@ -54,7 +57,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "id": {"type": "string"},
-                "provider": {"type": "string", "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron"]},
+                "provider": {
+                    "type": "string",
+                    "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron", "cursor", "copilot", "windsurf"],
+                },
                 "scope": {"type": "string", "enum": ["global", "project"], "default": "global"},
             },
             "required": ["id"],
@@ -142,7 +148,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "providers": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron"]},
+                    "items": {
+                        "type": "string",
+                        "enum": ["claude", "codex", "antigravity", "gemini", "jarvis", "ultron", "cursor", "copilot", "windsurf"],
+                    },
                 },
                 "item_ids": {"type": "array", "items": {"type": "string"}},
                 "scope": {"type": "string", "enum": ["global", "project"], "default": "global"},
@@ -161,6 +170,79 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "provider": {"type": "string"},
             },
+        },
+    },
+    {
+        "name": "pandora_pack_list",
+        "description": "Lista todos os Packs (coleções de Skills e Agentes) cadastrados na Pandora.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pandora_pack_create",
+        "description": "Cria ou atualiza um Pack agrupando Skills, Agentes e provedores-alvo.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "skills": {"type": "array", "items": {"type": "string"}},
+                "agents": {"type": "array", "items": {"type": "string"}},
+                "providers": {"type": "array", "items": {"type": "string"}},
+                "overwrite": {"type": "boolean", "default": True},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "pandora_pack_apply",
+        "description": "Aplica um Pack sincronizando todas as suas Skills e Agentes para os provedores configurados.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pack_id": {"type": "string"},
+                "providers": {"type": "array", "items": {"type": "string"}},
+                "scope": {"type": "string", "enum": ["global", "project"], "default": "project"},
+                "project_dir": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["pack_id"],
+        },
+    },
+    {
+        "name": "pandora_diff",
+        "description": "Calcula o diff unificado entre a versão canônica na Pandora e o arquivo no Vault do provedor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "provider": {"type": "string"},
+            },
+            "required": ["id", "provider"],
+        },
+    },
+    {
+        "name": "pandora_pull",
+        "description": "Importa (pull) alterações feitas manualmente no Vault do provedor de volta para a Pandora.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "provider": {"type": "string"},
+            },
+            "required": ["id", "provider"],
+        },
+    },
+    {
+        "name": "pandora_history",
+        "description": "Lista o histórico de revisões SemVer de uma Skill ou Agente.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "limit": {"type": "integer", "default": 15},
+            },
+            "required": ["id"],
         },
     },
 ]
@@ -310,6 +392,36 @@ class PandoraMCPServer:
                 "sync": check_sync_status(self.vault, provider=args.get("provider")),
                 "quarantineCount": len(self.vault.list_items(status="quarantine")),
             }
+        elif name == "pandora_pack_list":
+            packs = self.vault.list_packs()
+            payload = {"count": len(packs), "packs": [p.to_dict() for p in packs]}
+        elif name == "pandora_pack_create":
+            pack = self.vault.create_pack(
+                pack_id=args.get("id"),
+                name=str(args["name"]),
+                description=str(args.get("description") or ""),
+                skills=args.get("skills") or [],
+                agents=args.get("agents") or [],
+                providers=args.get("providers") or ["claude", "codex", "antigravity"],
+                overwrite=bool(args.get("overwrite", True)),
+            )
+            payload = {"pack": pack.to_dict()}
+        elif name == "pandora_pack_apply":
+            payload = apply_pack(
+                self.vault,
+                str(args["pack_id"]),
+                providers=args.get("providers"),
+                scope=str(args.get("scope") or "project"),
+                project_dir=args.get("project_dir"),
+                dry_run=bool(args.get("dry_run", False)),
+            )
+        elif name == "pandora_diff":
+            payload = compute_sync_diff(self.vault, str(args["id"]), str(args["provider"]))
+        elif name == "pandora_pull":
+            payload = pull_drifted_item(self.vault, str(args["id"]), str(args["provider"]))
+        elif name == "pandora_history":
+            revs = self.vault.list_revisions(str(args["id"]), limit=int(args.get("limit", 15)))
+            payload = {"itemId": args["id"], "count": len(revs), "revisions": revs}
         else:
             raise ValueError(f"Tool desconhecida: {name}")
 

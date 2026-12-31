@@ -11,10 +11,13 @@ from urllib.parse import parse_qs, urlparse
 from pandora_core import __version__
 from pandora_core.adapters.registry import (
     adopt_local_vaults,
+    apply_pack,
     check_sync_status,
     compile_preview,
+    compute_sync_diff,
     discover_adopt_candidates,
     list_providers,
+    pull_drifted_item,
     sync_items,
 )
 from pandora_core.cloner.fetcher import clone_into_quarantine
@@ -72,6 +75,7 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                                 "skills": sum(1 for i in items if i.type == "skill"),
                                 "agents": sum(1 for i in items if i.type == "agent"),
                                 "quarantine": sum(1 for i in items if i.status == "quarantine"),
+                                "packs": len(vault.list_packs()),
                             },
                         }
                     )
@@ -101,6 +105,13 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                         provider = (qs.get("provider") or ["claude"])[0]
                         scope = (qs.get("scope") or ["global"])[0]
                         return self._send_json(compile_preview(vault, item_id, provider, scope=scope))
+                    if len(parts) == 4 and parts[3] == "revisions":
+                        revs = vault.list_revisions(item_id)
+                        return self._send_json({"itemId": item_id, "count": len(revs), "revisions": revs})
+
+                if path == "/api/packs":
+                    packs = vault.list_packs()
+                    return self._send_json({"count": len(packs), "packs": [p.to_dict() for p in packs]})
 
                 if path == "/api/providers":
                     return self._send_json({"providers": list_providers()})
@@ -108,6 +119,11 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                 if path == "/api/sync/status":
                     provider = (qs.get("provider") or [None])[0]
                     return self._send_json(check_sync_status(vault, provider=provider))
+
+                if path == "/api/sync/diff":
+                    item_id = (qs.get("itemId") or [""])[0]
+                    provider = (qs.get("provider") or [""])[0]
+                    return self._send_json(compute_sync_diff(vault, item_id, provider))
 
                 if path == "/api/adopt/discover":
                     project_dir = (qs.get("projectDir") or [None])[0]
@@ -193,6 +209,42 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                     item = vault.approve_quarantine(item_id)
                     return self._send_json({"item": item.to_dict(include_body=True), "approved": True})
 
+                if path.startswith("/api/items/") and path.endswith("/rollback"):
+                    item_id = path.split("/")[3]
+                    rev_id = int(body["revisionId"])
+                    item = vault.rollback_revision(item_id, rev_id)
+                    return self._send_json({"item": item.to_dict(include_body=True), "rolledBackTo": rev_id})
+
+                if path == "/api/packs":
+                    pack = vault.create_pack(
+                        pack_id=body.get("id"),
+                        name=str(body["name"]),
+                        description=str(body.get("description") or ""),
+                        skills=body.get("skills") or [],
+                        agents=body.get("agents") or [],
+                        providers=body.get("providers") or ["claude", "codex", "antigravity"],
+                        tags=body.get("tags") or [],
+                        overwrite=bool(body.get("overwrite", True)),
+                    )
+                    return self._send_json({"pack": pack.to_dict()}, status=201)
+
+                if path.startswith("/api/packs/") and path.endswith("/apply"):
+                    pack_id = path.split("/")[3]
+                    res = apply_pack(
+                        vault,
+                        pack_id,
+                        providers=body.get("providers"),
+                        scope=str(body.get("scope") or "project"),
+                        project_dir=body.get("projectDir"),
+                        use_symlink=bool(body.get("useSymlink", False)),
+                        dry_run=bool(body.get("dryRun", False)),
+                    )
+                    return self._send_json(res)
+
+                if path == "/api/sync/pull":
+                    res = pull_drifted_item(vault, str(body["itemId"]), str(body["provider"]))
+                    return self._send_json(res)
+
                 if path == "/api/sync":
                     res = sync_items(
                         vault,
@@ -266,6 +318,9 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                 if path.startswith("/api/items/"):
                     item_id = path.split("/")[3]
                     return self._send_json(vault.delete_item(item_id))
+                if path.startswith("/api/packs/"):
+                    pack_id = path.split("/")[3]
+                    return self._send_json(vault.delete_pack(pack_id))
                 return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
             except KeyError as exc:
                 return self._send_json({"error": str(exc)}, status=404)
@@ -275,7 +330,7 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
     return PandoraHTTPHandler
 
 
-def serve_http(vault_dir: str | None = None, host: str = "127.0.0.1", port: int = 4320, seed_demo: bool = False) -> None:
+def serve_http(vault_dir: str | None = None, host: str = "127.0.0.1", port: int = 4305, seed_demo: bool = False) -> None:
     vault = PandoraVault(vault_dir)
     vault.init(seed_demo=seed_demo)
     repo_root = Path(__file__).resolve().parents[5]
@@ -295,7 +350,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Pandora Core HTTP Server")
     parser.add_argument("--vault", default=None)
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=4320)
+    parser.add_argument("--port", type=int, default=4305)
     parser.add_argument("--seed-demo", action="store_true")
     args = parser.parse_args()
     serve_http(args.vault, host=args.host, port=args.port, seed_demo=args.seed_demo)
