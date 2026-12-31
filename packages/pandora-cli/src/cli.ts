@@ -63,6 +63,9 @@ function printHelp() {
     pull <id>     Puxa edição manual do Vault do provedor de volta para a Pandora (--provider <p>)
     history <id>  Exibe histórico de revisões SemVer do item
     rollback <id> Restaura uma revisão anterior (--rev <id>)
+    upgrade <id>  Verifica (--check) ou aplica atualização upstream com Security Scanner
+    analytics     Exibe telemetria local (Top Skills/Agentes e acessos por canal)
+    token         Gerencia tokens MCP HTTP: token list | create --name "..." --scope read|write | revoke <id>
     status        Exibe provedores detectados, sincronizações e drift
     mcp-config    Gera snippet JSON pronto para configurar o MCP da Pandora
     doctor        Diagnóstico completo do Vault, índice e provedores
@@ -304,6 +307,40 @@ function main() {
       if (!id || !rev) throw new Error('Informe <id> e --rev <numero>.');
       console.log(JSON.stringify(client.rollback(id, rev), null, 2));
       return;
+    }
+    case 'upgrade': {
+      const id = positional[1];
+      if (!id) throw new Error('Informe o <id> do item clonado.');
+      if (boolFlag(flags, 'check')) {
+        console.log(JSON.stringify(client.checkUpdate(id), null, 2));
+      } else {
+        console.log(JSON.stringify(client.upgrade(id), null, 2));
+      }
+      return;
+    }
+    case 'analytics': {
+      console.log(JSON.stringify(client.analytics(), null, 2));
+      return;
+    }
+    case 'token': {
+      const sub = positional[1] || 'list';
+      if (sub === 'list') {
+        console.log(JSON.stringify(client.listTokens(), null, 2));
+        return;
+      }
+      if (sub === 'create') {
+        const name = strFlag(flags, 'name') || 'mcp-client';
+        const scope = (strFlag(flags, 'scope') || 'write') as 'read' | 'write';
+        console.log(JSON.stringify(client.createToken(name, scope), null, 2));
+        return;
+      }
+      if (sub === 'revoke' || sub === 'rm') {
+        const tid = positional[2];
+        if (!tid) throw new Error('Informe o <tokenId> para revogar.');
+        console.log(JSON.stringify(client.revokeToken(tid), null, 2));
+        return;
+      }
+      throw new Error(`Subcomando token desconhecido: ${sub}`);
     }
     case 'status': {
       console.log(JSON.stringify(client.status(strFlag(flags, 'provider') as PandoraProvider | undefined), null, 2));

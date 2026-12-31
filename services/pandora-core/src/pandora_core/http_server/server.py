@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,12 +21,20 @@ from pandora_core.adapters.registry import (
     pull_drifted_item,
     sync_items,
 )
-from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.cloner.fetcher import (
+    apply_upstream_update,
+    check_upstream_update,
+    clone_into_quarantine,
+)
+from pandora_core.mcp_server.server import PandoraMCPServer
 from pandora_core.security.scanner import scan_content
+from pandora_core.security.tokens import create_token, list_tokens, revoke_token, verify_bearer
 from pandora_core.storage.vault import PandoraVault
 
 
 def create_handler(vault: PandoraVault, web_dist: Path | None = None):
+    mcp_server = PandoraMCPServer(vault)
+
     class PandoraHTTPHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
@@ -33,7 +42,8 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
         def _cors_headers(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
+            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
 
         def _send_json(self, data: Any, status: int = 200) -> None:
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -86,9 +96,13 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                     status = (qs.get("status") or [None])[0]
                     tag = (qs.get("tag") or [None])[0]
                     if q:
-                        items = vault.search_items(q, item_type=item_type, status=status, limit=100)
-                    else:
-                        items = vault.list_items(item_type=item_type, status=status, tag=tag, limit=200)
+                        ranked = vault.hybrid_search(q, item_type=item_type, status=status, limit=100)
+                        items_out = [
+                            {**r["item"].to_dict(include_body=False), "score": r["score"], "matchedVia": r["matchedVia"]}
+                            for r in ranked
+                        ]
+                        return self._send_json({"count": len(items_out), "items": items_out})
+                    items = vault.list_items(item_type=item_type, status=status, tag=tag, limit=200)
                     return self._send_json({"count": len(items), "items": [i.to_dict(include_body=False) for i in items]})
 
                 if path.startswith("/api/items/"):
@@ -98,6 +112,7 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                         item = vault.get_item(item_id)
                         if not item:
                             return self._send_json({"error": "Item não encontrado."}, status=404)
+                        vault.record_usage(item.id, "get", "web")
                         data = item.to_dict(include_body=True)
                         data["quarantineReport"] = vault.get_quarantine_report(item.id)
                         return self._send_json(data)
@@ -108,6 +123,14 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                     if len(parts) == 4 and parts[3] == "revisions":
                         revs = vault.list_revisions(item_id)
                         return self._send_json({"itemId": item_id, "count": len(revs), "revisions": revs})
+                    if len(parts) == 4 and parts[3] == "check-update":
+                        return self._send_json(check_upstream_update(vault, item_id))
+
+                if path == "/api/analytics":
+                    return self._send_json(vault.get_analytics(limit=15))
+
+                if path == "/api/tokens":
+                    return self._send_json({"tokens": list_tokens(vault)})
 
                 if path == "/api/packs":
                     packs = vault.list_packs()
@@ -142,7 +165,17 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                             }
                         }
                     }
-                    return self._send_json({"vault": vault_posix, "runMcp": run_mcp, "snippet": snippet})
+                    http_snippet = {
+                        "mcpServers": {
+                            "pandora-http": {
+                                "url": "http://127.0.0.1:4305/mcp",
+                                "headers": {"Authorization": "Bearer <seu-token-pnd_...>"},
+                            }
+                        }
+                    }
+                    return self._send_json(
+                        {"vault": vault_posix, "runMcp": run_mcp, "snippet": snippet, "httpSnippet": http_snippet}
+                    )
 
                 # Serve static built web UI if available
                 if web_dist and web_dist.exists():
@@ -171,6 +204,37 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
             path = parsed.path
             try:
                 body = self._read_json()
+
+                # Streamable HTTP MCP Endpoint
+                if path == "/mcp":
+                    authorized, scope = verify_bearer(vault, self.headers.get("Authorization"))
+                    if not authorized:
+                        return self._send_json({"error": "Token Bearer inválido ou ausente."}, status=401)
+                    session_id = self.headers.get("Mcp-Session-Id") or f"pnd-sess-{secrets.token_hex(8)}"
+                    resp = mcp_server.handle_request(body, allowed_scope=scope)
+                    if resp is None:
+                        self.send_response(202)
+                        self._cors_headers()
+                        self.send_header("Mcp-Session-Id", session_id)
+                        self.end_headers()
+                        return
+                    raw = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+                    self.send_response(200)
+                    self._cors_headers()
+                    self.send_header("Mcp-Session-Id", session_id)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+                if path == "/api/tokens":
+                    tok = create_token(vault, str(body.get("name") or "mcp-client"), str(body.get("scope") or "write"))
+                    return self._send_json(tok, status=201)
+
+                if path.startswith("/api/items/") and path.endswith("/upgrade"):
+                    item_id = path.split("/")[3]
+                    return self._send_json(apply_upstream_update(vault, item_id))
                 if path == "/api/items":
                     report = scan_content({"ENTRY.md": str(body.get("body", ""))})
                     item = vault.create_item(
@@ -321,6 +385,9 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                 if path.startswith("/api/packs/"):
                     pack_id = path.split("/")[3]
                     return self._send_json(vault.delete_pack(pack_id))
+                if path.startswith("/api/tokens/"):
+                    token_id = path.split("/")[3]
+                    return self._send_json(revoke_token(vault, token_id))
                 return self._send_json({"error": f"Rota não encontrada: {path}"}, status=404)
             except KeyError as exc:
                 return self._send_json({"error": str(exc)}, status=404)

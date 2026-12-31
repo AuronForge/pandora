@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import urllib.error
@@ -196,4 +197,78 @@ def clone_into_quarantine(
     return {
         "item": item.to_dict(include_body=True),
         "scanReport": report_dict,
+    }
+
+
+def check_upstream_update(vault: PandoraVault, item_id: str) -> dict[str, Any]:
+    item = vault.get_item(item_id)
+    if not item:
+        raise KeyError(f"Item '{item_id}' não encontrado.")
+    src_url = item.origin.source_url
+    if not src_url:
+        raise ValueError(f"Item '{item.id}' não possui URL de origem (origin.source_url) para verificar updates.")
+
+    files, _, _ = _load_source(src_url)
+    entry_key = next((k for k in ("SKILL.md", "AGENT.md", "skill.md", "agent.md") if k in files), None)
+    if not entry_key:
+        md_files = [k for k in sorted(files.keys()) if k.lower().endswith((".md", ".mdc"))]
+        entry_key = md_files[0] if md_files else sorted(files.keys())[0]
+
+    raw_entry = files[entry_key]
+    _, remote_body = parse_frontmatter(raw_entry)
+    remote_body_clean = (remote_body or raw_entry).strip()
+    local_body_clean = (item.body or "").strip()
+
+    diff_lines = list(
+        difflib.unified_diff(
+            local_body_clean.splitlines(keepends=False),
+            remote_body_clean.splitlines(keepends=False),
+            fromfile=f"pandora/{item.id} (v{item.version})",
+            tofile=f"upstream:{src_url}",
+            lineterm="",
+        )
+    )
+    report = scan_content(files)
+    extra_files = {k: v for k, v in files.items() if k != entry_key}
+    return {
+        "itemId": item.id,
+        "sourceUrl": src_url,
+        "hasUpdate": len(diff_lines) > 0,
+        "diff": "\n".join(diff_lines),
+        "scanReport": report.to_dict(),
+        "remoteBody": remote_body_clean,
+        "extraFiles": extra_files,
+    }
+
+
+def apply_upstream_update(vault: PandoraVault, item_id: str) -> dict[str, Any]:
+    check = check_upstream_update(vault, item_id)
+    if not check["hasUpdate"]:
+        item = vault.get_item(item_id)
+        return {
+            "upgraded": False,
+            "reason": "already_up_to_date",
+            "item": item.to_dict(include_body=False) if item else None,
+            "scanReport": check["scanReport"],
+        }
+
+    safe = bool(check["scanReport"]["safe"])
+    new_status = "active" if safe else "quarantine"
+    updated = vault.update_item(
+        item_id,
+        {
+            "body": check["remoteBody"],
+            "status": new_status,
+            "extra_files": check["extraFiles"],
+        },
+        reason="upstream-upgrade",
+    )
+    if not safe:
+        vault.save_quarantine_report(updated.id, check["scanReport"])
+    return {
+        "upgraded": True,
+        "quarantined": not safe,
+        "item": updated.to_dict(include_body=True),
+        "scanReport": check["scanReport"],
+        "diff": check["diff"],
     }

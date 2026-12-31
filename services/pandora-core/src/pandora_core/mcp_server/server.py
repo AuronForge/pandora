@@ -16,9 +16,26 @@ from pandora_core.adapters.registry import (
     pull_drifted_item,
     sync_items,
 )
-from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.cloner.fetcher import (
+    apply_upstream_update,
+    check_upstream_update,
+    clone_into_quarantine,
+)
 from pandora_core.security.scanner import scan_content
 from pandora_core.storage.vault import PandoraVault
+
+WRITE_TOOLS = {
+    "pandora_create",
+    "pandora_update",
+    "pandora_delete",
+    "pandora_clone",
+    "pandora_approve",
+    "pandora_sync",
+    "pandora_pack_create",
+    "pandora_pack_apply",
+    "pandora_pull",
+    "pandora_upgrade",
+}
 
 
 TOOLS_SPEC: list[dict[str, Any]] = [
@@ -245,6 +262,32 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["id"],
         },
     },
+    {
+        "name": "pandora_check_update",
+        "description": "Verifica se há atualização upstream (GitHub/URL) para um item clonado, retornando diff e Security Scanner.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_upgrade",
+        "description": "Aplica atualização upstream em item clonado (vai para quarentena se o scanner detectar risco).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "pandora_analytics",
+        "description": "Retorna telemetria local: Top Skills/Agentes mais usados e acessos por canal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 10}},
+        },
+    },
 ]
 
 
@@ -253,7 +296,7 @@ class PandoraMCPServer:
         self.vault = vault
         self.vault.ensure_initialized()
 
-    def handle_request(self, req: dict[str, Any]) -> dict[str, Any] | None:
+    def handle_request(self, req: dict[str, Any], *, allowed_scope: str = "write") -> dict[str, Any] | None:
         req_id = req.get("id")
         method = req.get("method", "")
         params = req.get("params") or {}
@@ -277,7 +320,10 @@ class PandoraMCPServer:
             elif method == "tools/list":
                 result = {"tools": TOOLS_SPEC}
             elif method == "tools/call":
-                result = self._call_tool(params.get("name", ""), params.get("arguments") or {})
+                tool_name = params.get("name", "")
+                if allowed_scope != "write" and tool_name in WRITE_TOOLS:
+                    raise PermissionError(f"Token com escopo '{allowed_scope}' não tem permissão para executar '{tool_name}'.")
+                result = self._call_tool(tool_name, params.get("arguments") or {})
             elif method == "resources/list":
                 result = self._list_resources()
             elif method == "resources/read":
@@ -316,13 +362,23 @@ class PandoraMCPServer:
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "pandora_search":
             include_body = args.get("detail", "summary") == "full"
-            items = self.vault.search_items(
+            ranked = self.vault.hybrid_search(
                 str(args.get("query", "")),
                 item_type=args.get("type"),
                 status=args.get("status"),
                 limit=int(args.get("limit", 10)),
             )
-            payload: Any = {"count": len(items), "results": [i.to_dict(include_body=include_body) for i in items]}
+            payload: Any = {
+                "count": len(ranked),
+                "results": [
+                    {
+                        **r["item"].to_dict(include_body=include_body),
+                        "score": r["score"],
+                        "matchedVia": r["matchedVia"],
+                    }
+                    for r in ranked
+                ],
+            }
         elif name == "pandora_list":
             items = self.vault.list_items(
                 item_type=args.get("type"),
@@ -335,6 +391,7 @@ class PandoraMCPServer:
             item = self.vault.get_item(str(args["id"]))
             if not item:
                 raise KeyError(f"Item '{args['id']}' não encontrado.")
+            self.vault.record_usage(item.id, "get", "mcp")
             payload = {"item": item.to_dict(include_body=True)}
             if args.get("provider"):
                 payload["compiled"] = compile_preview(
@@ -422,6 +479,12 @@ class PandoraMCPServer:
         elif name == "pandora_history":
             revs = self.vault.list_revisions(str(args["id"]), limit=int(args.get("limit", 15)))
             payload = {"itemId": args["id"], "count": len(revs), "revisions": revs}
+        elif name == "pandora_check_update":
+            payload = check_upstream_update(self.vault, str(args["id"]))
+        elif name == "pandora_upgrade":
+            payload = apply_upstream_update(self.vault, str(args["id"]))
+        elif name == "pandora_analytics":
+            payload = self.vault.get_analytics(limit=int(args.get("limit", 10)))
         else:
             raise ValueError(f"Tool desconhecida: {name}")
 

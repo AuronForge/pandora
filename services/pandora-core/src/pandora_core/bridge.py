@@ -15,7 +15,12 @@ from pandora_core.adapters.registry import (
     pull_drifted_item,
     sync_items,
 )
-from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.cloner.fetcher import (
+    apply_upstream_update,
+    check_upstream_update,
+    clone_into_quarantine,
+)
+from pandora_core.security.tokens import create_token, list_tokens, revoke_token
 from pandora_core.storage.vault import PandoraVault
 
 
@@ -33,13 +38,20 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         )
         return {"count": len(items), "items": [i.to_dict(include_body=False) for i in items]}
     if action == "search":
-        items = vault.search_items(
+        ranked = vault.hybrid_search(
             str(payload.get("query", "")),
             item_type=payload.get("type"),
             status=payload.get("status"),
             limit=int(payload.get("limit", 20)),
         )
-        return {"count": len(items), "results": [i.to_dict(include_body=bool(payload.get("full", False))) for i in items]}
+        include_body = bool(payload.get("full", False))
+        return {
+            "count": len(ranked),
+            "results": [
+                {**r["item"].to_dict(include_body=include_body), "score": r["score"], "matchedVia": r["matchedVia"]}
+                for r in ranked
+            ],
+        }
     if action == "get":
         item = vault.get_item(str(payload["id"]))
         if not item:
@@ -175,6 +187,18 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
     if action == "rollback":
         item = vault.rollback_revision(str(payload["id"]), int(payload["revisionId"]))
         return item.to_dict(include_body=True)
+    if action == "check-update":
+        return check_upstream_update(vault, str(payload["id"]))
+    if action == "upgrade":
+        return apply_upstream_update(vault, str(payload["id"]))
+    if action == "analytics":
+        return vault.get_analytics(limit=int(payload.get("limit", 15)))
+    if action == "token-list":
+        return {"tokens": list_tokens(vault)}
+    if action == "token-create":
+        return create_token(vault, str(payload.get("name") or "cli-token"), str(payload.get("scope") or "write"))
+    if action == "token-revoke":
+        return revoke_token(vault, str(payload["tokenId"]))
     raise ValueError(f"Ação bridge desconhecida: {action}")
 
 

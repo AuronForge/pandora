@@ -1,6 +1,12 @@
 # Changelog — Pandora *by AuronForge*
 
-## [0.0.1] - 2026-12-31 (Beta — Ondas 1 & 2)
+## [0.0.1] - 2026-12-31 (Beta — Ondas 1, 2 & 3)
+
+### Added (Onda 3)
+- **Busca Híbrida RRF (`search/hybrid.py`):** fusão Reciprocal Rank Fusion combinando **SQLite FTS5 (BM25)** + vetores locais TF-IDF/n-gramas (interface plugável `EmbeddingProvider`, zero dependências externas).
+- **Upstream Upgrade (`pandora upgrade` / `pandora_check_update` / `pandora_upgrade`):** verifica atualizações na origem (GitHub/Gist/URL/pasta), exibe diff unificado, executa o Security Scanner e envia automaticamente para quarentena caso detecte risco.
+- **MCP `Streamable HTTP` (`POST /mcp`) & Tokens `pnd_...`:** transporte HTTP remoto com `Mcp-Session-Id` e autenticação Bearer por escopo (`read` vs `write`) gerenciável via API, CLI (`pandora token`) e Web UI.
+- **Telemetria Local (`usage_logs`):** painel de Top Skills/Agentes e acessos por canal (`mcp`, `web`, `cli`) via `pandora analytics`, `pandora_analytics` e aba **MCP Setup** da Web UI (total: **19 tools MCP**).
 
 ### Added (Onda 2)
 - **Collections / Packs por Projeto:** CRUD de Packs (`packs/*.json`) agrupando `skills[]`, `agents[]` e `providers[]`, pack demo `auronforge-starter`, aba **Packs** na Web UI, comandos `pandora pack` na CLI e tools MCP (`pandora_pack_list`, `pandora_pack_create`, `pandora_pack_apply`).

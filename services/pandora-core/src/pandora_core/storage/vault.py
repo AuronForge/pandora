@@ -174,6 +174,14 @@ class PandoraVault:
                     reason TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS usage_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id TEXT NOT NULL,
+                    event TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -725,6 +733,60 @@ class PandoraVault:
             raise KeyError(f"Pack '{pack_id}' não encontrado.")
         path.unlink()
         return {"deleted": slugify(pack_id)}
+
+    # ---------------- Hybrid Search & Usage Analytics ----------------
+
+    def hybrid_search(
+        self,
+        query: str,
+        *,
+        item_type: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        from pandora_core.search.hybrid import hybrid_rank
+
+        bm25_hits = self.search_items(query, item_type=item_type, status=status, limit=limit * 2)
+        all_items = self.list_items(item_type=item_type, status=status, limit=500)
+        return hybrid_rank(query, bm25_hits, all_items, limit=limit)
+
+    def record_usage(self, item_id: str, event: str, channel: str = "cli") -> None:
+        self.ensure_initialized()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO usage_logs (item_id, event, channel, created_at) VALUES (?, ?, ?, ?)",
+                (slugify(item_id), event, channel, utc_now()),
+            )
+
+    def get_analytics(self, limit: int = 10) -> dict[str, Any]:
+        self.ensure_initialized()
+        with self._connect() as conn:
+            total_events = conn.execute("SELECT COUNT(*) AS c FROM usage_logs").fetchone()["c"]
+            top_rows = conn.execute(
+                """
+                SELECT item_id, COUNT(*) AS hits, MAX(created_at) AS last_used
+                FROM usage_logs
+                GROUP BY item_id
+                ORDER BY hits DESC, last_used DESC
+                LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+            by_channel = conn.execute(
+                "SELECT channel, COUNT(*) AS hits FROM usage_logs GROUP BY channel ORDER BY hits DESC"
+            ).fetchall()
+            by_event = conn.execute(
+                "SELECT event, COUNT(*) AS hits FROM usage_logs GROUP BY event ORDER BY hits DESC"
+            ).fetchall()
+        return {
+            "totalEvents": total_events,
+            "topItems": [
+                {"itemId": r["item_id"], "hits": r["hits"], "lastUsed": r["last_used"]}
+                for r in top_rows
+            ],
+            "byChannel": {r["channel"]: r["hits"] for r in by_channel},
+            "byEvent": {r["event"]: r["hits"] for r in by_event},
+        }
 
     def delete_item(self, item_id: str) -> dict[str, Any]:
         self.ensure_initialized()

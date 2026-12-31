@@ -76,7 +76,26 @@ export interface PandoraItem {
   stages: string[];
   filePath: string;
   updatedAt: string;
+  origin?: { kind?: string; source_url?: string | null; source_ref?: string | null };
   quarantineReport?: ScanReport | null;
+  score?: number;
+  matchedVia?: string;
+}
+
+export interface AnalyticsData {
+  totalEvents: number;
+  topItems: Array<{ itemId: string; hits: number; lastUsed: string }>;
+  byChannel: Record<string, number>;
+  byEvent: Record<string, number>;
+}
+
+export interface TokenRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  scope: 'read' | 'write';
+  createdAt: string;
+  token?: string;
 }
 
 export interface ProviderInfo {
@@ -178,7 +197,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ projectDir: projectDir || undefined }),
     }),
-  mcpConfig: () => request<{ vault: string; runMcp: string; snippet: Record<string, unknown> }>('/api/mcp/config'),
+  mcpConfig: () =>
+    request<{
+      vault: string;
+      runMcp: string;
+      snippet: Record<string, unknown>;
+      httpSnippet?: Record<string, unknown>;
+    }>('/api/mcp/config'),
+  analytics: () => request<AnalyticsData>('/api/analytics'),
+  listTokens: () => request<{ tokens: TokenRecord[] }>('/api/tokens'),
+  createToken: (name: string, scope: 'read' | 'write') =>
+    request<TokenRecord>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name, scope }),
+    }),
+  revokeToken: (tokenId: string) =>
+    request<{ revoked: string }>(`/api/tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
+  checkUpdate: (id: string) =>
+    request<{ itemId: string; sourceUrl: string; hasUpdate: boolean; diff: string; scanReport: ScanReport }>(
+      `/api/items/${encodeURIComponent(id)}/check-update`
+    ),
+  upgradeItem: (id: string) =>
+    request<{ upgraded: boolean; quarantined?: boolean; item: PandoraItem; scanReport: ScanReport }>(
+      `/api/items/${encodeURIComponent(id)}/upgrade`,
+      { method: 'POST' }
+    ),
   listPacks: () => request<{ count: number; packs: PandoraPack[] }>('/api/packs'),
   createPack: (payload: {
     id?: string;

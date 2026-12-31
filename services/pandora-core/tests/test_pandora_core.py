@@ -14,9 +14,14 @@ from pandora_core.adapters.registry import (
     pull_drifted_item,
     sync_items,
 )
-from pandora_core.cloner.fetcher import clone_into_quarantine
+from pandora_core.cloner.fetcher import (
+    apply_upstream_update,
+    check_upstream_update,
+    clone_into_quarantine,
+)
 from pandora_core.mcp_server.server import PandoraMCPServer
 from pandora_core.security.scanner import scan_content
+from pandora_core.security.tokens import create_token, list_tokens, revoke_token, verify_bearer
 from pandora_core.storage.vault import PandoraVault
 
 
@@ -202,6 +207,61 @@ class PandoraCoreTests(unittest.TestCase):
         rolled = self.vault.rollback_revision("appsec-pr-review", revs[0]["revisionId"])
         self.assertEqual(rolled.version, "1.0.2")
         self.assertNotIn("Nova regra adicionada no Claude", rolled.body)
+
+    def test_wave3_hybrid_search_upgrade_tokens_and_analytics(self) -> None:
+        # 1. Hybrid Search RRF (fuzzy/partial match via char-ngrams)
+        hits = self.vault.hybrid_search("seguranca owasp autentica")
+        self.assertGreaterEqual(len(hits), 1)
+        self.assertEqual(hits[0]["item"].id, "appsec-pr-review")
+        self.assertIn(hits[0]["matchedVia"], ("hybrid", "bm25", "vector"))
+
+        # 2. Upstream Check + Upgrade
+        src_dir = self.root / "upstream-skill"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        skill_file = src_dir / "SKILL.md"
+        skill_file.write_text("---\nname: Upstream Skill\ndescription: v1\n---\nLinha 1 original.\n", encoding="utf-8")
+
+        cloned = clone_into_quarantine(self.vault, str(src_dir))
+        self.vault.approve_quarantine(cloned["item"]["id"])
+
+        skill_file.write_text("---\nname: Upstream Skill\ndescription: v2\n---\nLinha 1 original.\nLinha 2 nova.\n", encoding="utf-8")
+        chk = check_upstream_update(self.vault, cloned["item"]["id"])
+        self.assertTrue(chk["hasUpdate"])
+        self.assertIn("Linha 2 nova", chk["diff"])
+
+        upg = apply_upstream_update(self.vault, cloned["item"]["id"])
+        self.assertTrue(upg["upgraded"])
+        self.assertFalse(upg["quarantined"])
+        self.assertIn("Linha 2 nova", upg["item"]["body"])
+
+        # 3. Bearer Tokens + MCP Scope Enforcement
+        tok_read = create_token(self.vault, "readonly-client", "read")
+        ok, scope = verify_bearer(self.vault, f"Bearer {tok_read['token']}")
+        self.assertTrue(ok)
+        self.assertEqual(scope, "read")
+
+        server = PandoraMCPServer(self.vault)
+        blocked_resp = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {"name": "pandora_delete", "arguments": {"id": "appsec-pr-review"}},
+            },
+            allowed_scope=scope,
+        )
+        assert blocked_resp is not None
+        self.assertIn("error", blocked_resp)
+
+        revoke_token(self.vault, tok_read["id"])
+        self.assertEqual(len(list_tokens(self.vault)), 0)
+
+        # 4. Usage Analytics
+        self.vault.record_usage("appsec-pr-review", "get", "mcp")
+        self.vault.record_usage("appsec-pr-review", "get", "web")
+        ana = self.vault.get_analytics()
+        self.assertGreaterEqual(ana["totalEvents"], 2)
+        self.assertEqual(ana["topItems"][0]["itemId"], "appsec-pr-review")
 
 
 if __name__ == "__main__":

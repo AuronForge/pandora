@@ -262,4 +262,50 @@ export class PandoraClient {
   rollback(id: string, revisionId: number) {
     return this.callBridge<PandoraItem>('rollback', { id, revisionId });
   }
+
+  checkUpdate(id: string) {
+    return this.callBridge<{
+      itemId: string;
+      sourceUrl: string;
+      hasUpdate: boolean;
+      diff: string;
+      scanReport: ScanReport;
+    }>('check-update', { id });
+  }
+
+  upgrade(id: string) {
+    return this.callBridge<{
+      upgraded: boolean;
+      quarantined?: boolean;
+      item: PandoraItem | null;
+      scanReport: ScanReport;
+      diff?: string;
+    }>('upgrade', { id });
+  }
+
+  analytics(limit = 15) {
+    return this.callBridge<{
+      totalEvents: number;
+      topItems: Array<{ itemId: string; hits: number; lastUsed: string }>;
+      byChannel: Record<string, number>;
+      byEvent: Record<string, number>;
+    }>('analytics', { limit });
+  }
+
+  listTokens() {
+    return this.callBridge<{
+      tokens: Array<{ id: string; name: string; prefix: string; scope: string; createdAt: string }>;
+    }>('token-list');
+  }
+
+  createToken(name: string, scope: 'read' | 'write' = 'write') {
+    return this.callBridge<{ id: string; name: string; prefix: string; scope: string; token: string }>(
+      'token-create',
+      { name, scope }
+    );
+  }
+
+  revokeToken(tokenId: string) {
+    return this.callBridge<{ revoked: string }>('token-revoke', { tokenId });
+  }
 }

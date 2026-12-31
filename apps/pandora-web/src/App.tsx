@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   ArrowDownToLine,
   Box,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   FileDiff,
   FolderSync,
   History,
+  KeyRound,
   Layers,
   Moon,
   Plus,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  type AnalyticsData,
   type HealthData,
   type ItemRevision,
   type ItemType,
@@ -30,6 +33,7 @@ import {
   type ProviderInfo,
   type SyncDiffData,
   type SyncStatusEntry,
+  type TokenRecord,
 } from './api';
 
 type TabId = 'catalog' | 'packs' | 'sync' | 'quarantine' | 'mcp';
@@ -91,8 +95,24 @@ export function App() {
   const [cloneType, setCloneType] = useState<'' | ItemType>('');
   const [quarantineItems, setQuarantineItems] = useState<PandoraItem[]>([]);
 
-  // MCP
-  const [mcpData, setMcpData] = useState<{ vault: string; runMcp: string; snippet: Record<string, unknown> } | null>(null);
+  // MCP, Tokens & Analytics
+  const [mcpData, setMcpData] = useState<{
+    vault: string;
+    runMcp: string;
+    snippet: Record<string, unknown>;
+    httpSnippet?: Record<string, unknown>;
+  } | null>(null);
+  const [tokens, setTokens] = useState<TokenRecord[]>([]);
+  const [newTokenName, setNewTokenName] = useState('');
+  const [newTokenScope, setNewTokenScope] = useState<'write' | 'read'>('write');
+  const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [upstreamCheck, setUpstreamCheck] = useState<{
+    itemId: string;
+    hasUpdate: boolean;
+    diff: string;
+    riskLevel: string;
+  } | null>(null);
 
   // Feedback
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -104,7 +124,7 @@ export function App() {
 
   async function refreshAll() {
     try {
-      const [h, listRes, qRes, provRes, syncRes, mcpRes, packsRes] = await Promise.all([
+      const [h, listRes, qRes, provRes, syncRes, mcpRes, packsRes, tokRes, anaRes] = await Promise.all([
         api.health(),
         api.listItems({ q: query, type: typeFilter || undefined }),
         api.listItems({ status: 'quarantine' }),
@@ -112,6 +132,8 @@ export function App() {
         api.syncStatus(),
         api.mcpConfig(),
         api.listPacks(),
+        api.listTokens(),
+        api.analytics(),
       ]);
       setHealth(h);
       setItems(listRes.items);
@@ -120,6 +142,8 @@ export function App() {
       setSyncEntries(syncRes.entries);
       setMcpData(mcpRes);
       setPacks(packsRes.packs);
+      setTokens(tokRes.tokens);
+      setAnalytics(anaRes);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Falha ao conectar ao Pandora Core (:4305).');
     }
@@ -237,6 +261,77 @@ export function App() {
       const res = await api.syncPull(itemId, provider);
       notify('ok', `Alterações de '${itemId}' puxadas de '${provider}' para a Pandora (v${res.item.version}).`);
       setActiveDiff(null);
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCheckUpdate(itemId: string) {
+    setBusy(true);
+    try {
+      const res = await api.checkUpdate(itemId);
+      setUpstreamCheck({
+        itemId,
+        hasUpdate: res.hasUpdate,
+        diff: res.diff,
+        riskLevel: res.scanReport.riskLevel,
+      });
+      notify(
+        'ok',
+        res.hasUpdate
+          ? `Atualização upstream encontrada para '${itemId}' (risco: ${res.scanReport.riskLevel.toUpperCase()}).`
+          : `'${itemId}' já está atualizado com a origem.`
+      );
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpgrade(itemId: string) {
+    setBusy(true);
+    try {
+      const res = await api.upgradeItem(itemId);
+      notify(
+        'ok',
+        res.quarantined
+          ? `Upgrade aplicado em QUARENTENA (risco detectado pelo Scanner).`
+          : `Upgrade aplicado com sucesso para '${itemId}'!`
+      );
+      setUpstreamCheck(null);
+      await refreshAll();
+      await openItem(itemId);
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateToken() {
+    setBusy(true);
+    try {
+      const tok = await api.createToken(newTokenName.trim() || 'mcp-client', newTokenScope);
+      setCreatedToken(tok.token || null);
+      setNewTokenName('');
+      notify('ok', `Token '${tok.name}' criado! Copie o valor exibido agora.`);
+      await refreshAll();
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevokeToken(tokenId: string) {
+    setBusy(true);
+    try {
+      await api.revokeToken(tokenId);
+      notify('ok', `Token '${tokenId}' revogado.`);
       await refreshAll();
     } catch (err) {
       notify('err', err instanceof Error ? err.message : String(err));
@@ -539,6 +634,15 @@ export function App() {
                     {!isNew && <span className="badge draft">v{editing.version}</span>}
                   </h2>
                   <div style={{ display: 'flex', gap: 8 }}>
+                    {!isNew && editing.origin?.source_url && (
+                      <button
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => void handleCheckUpdate(editing.id)}
+                      >
+                        <DownloadCloud size={14} /> Check Update
+                      </button>
+                    )}
                     {!isNew && (
                       <button className="btn danger" disabled={busy} onClick={() => void handleDelete(editing.id)}>
                         <Trash2 size={14} /> Remover
@@ -549,6 +653,32 @@ export function App() {
                     </button>
                   </div>
                 </div>
+
+                {upstreamCheck && upstreamCheck.itemId === editing.id && (
+                  <div className="toast ok" style={{ marginBottom: 14 }}>
+                    <div className="item-row-top">
+                      <strong>
+                        Upstream Check ({upstreamCheck.hasUpdate ? 'Update disponível' : 'Atualizado'} · Risco:{' '}
+                        {upstreamCheck.riskLevel.toUpperCase()})
+                      </strong>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        {upstreamCheck.hasUpdate && (
+                          <button
+                            className="btn gold"
+                            disabled={busy}
+                            onClick={() => void handleUpgrade(editing.id)}
+                          >
+                            Aplicar Upgrade
+                          </button>
+                        )}
+                        <button className="btn" onClick={() => setUpstreamCheck(null)}>
+                          Fechar
+                        </button>
+                      </div>
+                    </div>
+                    {upstreamCheck.diff && <pre className="code-box">{upstreamCheck.diff}</pre>}
+                  </div>
+                )}
 
                 <div className="field-row">
                   <div className="field">
@@ -1010,29 +1140,142 @@ export function App() {
       )}
 
       {tab === 'mcp' && (
-        <div className="card">
-          <div className="item-row-top">
-            <h2>Configuração MCP-First (stdio)</h2>
-            <button
-              className="btn primary"
-              onClick={() => {
-                if (mcpData) {
-                  void navigator.clipboard.writeText(JSON.stringify(mcpData.snippet, null, 2));
-                  notify('ok', 'Snippet MCP copiado para a área de transferência.');
-                }
-              }}
-            >
-              <Copy size={14} /> Copiar Snippet JSON
-            </button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="card">
+            <div className="item-row-top">
+              <h2>MCP Local (`stdio`) — Antigravity, Claude CLI, Codex & Ultron</h2>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  if (mcpData) {
+                    void navigator.clipboard.writeText(JSON.stringify(mcpData.snippet, null, 2));
+                    notify('ok', 'Snippet MCP stdio copiado.');
+                  }
+                }}
+              >
+                <Copy size={14} /> Copiar stdio
+              </button>
+            </div>
+            <p className="desc mono" style={{ marginBottom: 10 }}>
+              Vault ativo: {mcpData?.vault || '—'} · 19 Tools MCP disponíveis
+            </p>
+            <pre className="code-box">{mcpData ? JSON.stringify(mcpData.snippet, null, 2) : 'Carregando...'}</pre>
           </div>
-          <p className="desc" style={{ marginBottom: 12 }}>
-            Conecte a Pandora no <strong>Antigravity</strong>, <strong>Claude CLI</strong>, <strong>Codex</strong>,{' '}
-            <strong>Ultron</strong> ou <strong>Jarvis</strong> para busca e carga de Skills/Agentes sob demanda.
-          </p>
-          <p className="desc mono" style={{ marginBottom: 10 }}>
-            Vault ativo: {mcpData?.vault || '—'}
-          </p>
-          <pre className="code-box">{mcpData ? JSON.stringify(mcpData.snippet, null, 2) : 'Carregando...'}</pre>
+
+          <div className="card">
+            <div className="item-row-top">
+              <h2>MCP Remoto (`Streamable HTTP` · `POST /mcp`) & Tokens `pnd_...`</h2>
+              <button
+                className="btn"
+                onClick={() => {
+                  if (mcpData?.httpSnippet) {
+                    void navigator.clipboard.writeText(JSON.stringify(mcpData.httpSnippet, null, 2));
+                    notify('ok', 'Snippet MCP HTTP copiado.');
+                  }
+                }}
+              >
+                <Copy size={14} /> Copiar HTTP
+              </button>
+            </div>
+            <pre className="code-box">
+              {mcpData?.httpSnippet ? JSON.stringify(mcpData.httpSnippet, null, 2) : 'Carregando...'}
+            </pre>
+
+            <h3 style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <KeyRound size={15} /> Gerenciar Tokens Bearer (`pnd_...`)
+            </h3>
+            <div className="toolbar">
+              <input
+                style={{ flex: 1 }}
+                placeholder="Nome do cliente (ex.: Claude HTTP / Colega)"
+                value={newTokenName}
+                onChange={(e) => setNewTokenName(e.target.value)}
+              />
+              <select
+                style={{ width: 150 }}
+                value={newTokenScope}
+                onChange={(e) => setNewTokenScope(e.target.value as 'write' | 'read')}
+              >
+                <option value="write">write (completo)</option>
+                <option value="read">read (somente leitura)</option>
+              </select>
+              <button className="btn primary" disabled={busy} onClick={() => void handleCreateToken()}>
+                <Plus size={14} /> Gerar Token
+              </button>
+            </div>
+
+            {createdToken && (
+              <div className="toast ok">
+                <strong>Token gerado (copie agora, não será exibido novamente):</strong>{' '}
+                <span className="mono">{createdToken}</span>
+              </div>
+            )}
+
+            {tokens.length > 0 && (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nome</th>
+                    <th>Prefixo</th>
+                    <th>Escopo</th>
+                    <th>Criado em</th>
+                    <th>Ação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tokens.map((t) => (
+                    <tr key={t.id}>
+                      <td>{t.name}</td>
+                      <td className="mono">{t.prefix}...</td>
+                      <td>
+                        <span className="badge draft">{t.scope}</span>
+                      </td>
+                      <td className="mono">{t.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                      <td>
+                        <button className="btn danger" disabled={busy} onClick={() => void handleRevokeToken(t.id)}>
+                          Revogar
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="card">
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Activity size={16} /> Telemetria Local (Top Skills & Agentes)
+            </h2>
+            <p className="desc" style={{ marginBottom: 12 }}>
+              Total de acessos registrados: <strong>{analytics?.totalEvents ?? 0}</strong> · Canais:{' '}
+              <span className="mono">{JSON.stringify(analytics?.byChannel ?? {})}</span>
+            </p>
+            {analytics && analytics.topItems.length > 0 ? (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Hits</th>
+                    <th>Último Uso</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {analytics.topItems.map((row) => (
+                    <tr key={row.itemId}>
+                      <td className="mono">{row.itemId}</td>
+                      <td>
+                        <strong>{row.hits}</strong>
+                      </td>
+                      <td className="mono">{row.lastUsed.slice(0, 19).replace('T', ' ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="desc">Nenhum acesso registrado ainda — abra itens ou consulte via MCP para ver métricas.</p>
+            )}
+          </div>
         </div>
       )}
     </div>
