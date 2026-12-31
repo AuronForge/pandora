@@ -16,7 +16,7 @@
 
 Biblioteca centralizada, **Local-First** e **MCP-First** para **Skills e Agentes** do **AuronForge AI Hub**, com **9 adaptadores multi-provedor**, **clonagem da internet em Quarentena com Security Scanner**, **Packs por projeto**, **Drift Bidirecional (Diff + Pull)**, **Busca Híbrida RRF**, **CLI TypeScript** e **Interface Web React + Vite** na porta `4305`.
 
-[Discovery & Roadmap](docs/discovery.md) · [Changelog](CHANGELOG.md) · [Guia de Contribuição](CONTRIBUTING.md) · [Licença](LICENSE)
+[Documentação](docs/README.md) · [Guia de Uso](docs/usage/guia-de-uso.md) · [Guia MCP](docs/usage/guia-mcp.md) · [Arquitetura](docs/solution/arquitetura.md) · [API REST](docs/solution/referencia-api.md) · [ADRs](docs/adrs/README.md) · [Changelog](CHANGELOG.md) · [Contribuição](CONTRIBUTING.md) · [Licença](LICENSE)
 
 ---
 
@@ -217,7 +217,11 @@ pandora/
  ├── contracts/
  │   └── schemas/                     # JSON Schemas canônicos (skill.schema.json, agent.schema.json)
  ├── docs/
- │   └── discovery.md                 # Discovery, Fronteiras no Hub, Plano de MVP, Roadmap e Backlog
+ │   ├── README.md                    # Índice geral da documentação
+ │   ├── discovery.md                 # Discovery, Fronteiras no Hub, Plano de MVP, Roadmap e Backlog
+ │   ├── solution/                    # Arquitetura da Solução e Referência da API REST
+ │   ├── usage/                       # Guia de Uso Completo e Guia MCP & Tokens
+ │   └── adrs/                        # Registros de Decisão Arquitetural (ADR-001 a ADR-005)
  ├── packages/
  │   ├── pandora-sdk/                 # SDK TypeScript tipado (Node 22+) + testes
  │   └── pandora-cli/                 # CLI `pandora` TypeScript + banner ANSI oficial
