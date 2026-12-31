@@ -1,6 +1,12 @@
 # Changelog — Pandora *by AuronForge*
 
-## [0.0.1] - 2026-12-31 (Beta — Ondas 1, 2 & 3)
+## [0.0.1] - 2026-12-31 (Beta — Ondas 1 a 4)
+
+### Added (Onda 4 — Cloud / Self-Hosted & Team Ready)
+- **Portabilidade `.zip` verificada por SHA-256 (`storage/portability.py`):** exportação e importação completa de Skills, Agentes e Packs com validação de integridade, bloqueio de *path traversal* e Security Scanner automático (`pandora export`, `pandora import`, `GET /api/bundle/export` e botão na Web UI).
+- **Team Git Sync (`pandora git-sync` / `POST /api/git/sync`):** sincronização de equipe baseada em Git (`commit + pull --rebase + push` + reindexação automática).
+- **SSO do Hub AuronForge & RBAC (`security/hub_sso.py`):** endpoints `/api/hub/manifest`, `/api/hub/handoff` e `/api/hub/identity` assinados com HMAC-SHA256 + suporte a escopo `admin`, `role`, `team` e `allowedTags` nos tokens `pnd_...`.
+- **Self-Hosted Deploy:** `Dockerfile` multi-stage (Node 22 + Python 3.12), `docker-compose.yml` com volume `pandora_data` e `.env.example` na porta `4305`.
 
 ### Added (Onda 3)
 - **Busca Híbrida RRF (`search/hybrid.py`):** fusão Reciprocal Rank Fusion combinando **SQLite FTS5 (BM25)** + vetores locais TF-IDF/n-gramas (interface plugável `EmbeddingProvider`, zero dependências externas).

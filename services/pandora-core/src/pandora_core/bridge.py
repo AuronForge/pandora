@@ -21,6 +21,7 @@ from pandora_core.cloner.fetcher import (
     clone_into_quarantine,
 )
 from pandora_core.security.tokens import create_token, list_tokens, revoke_token
+from pandora_core.storage.portability import export_bundle_file, git_sync_vault, import_bundle_bytes
 from pandora_core.storage.vault import PandoraVault
 
 
@@ -199,6 +200,28 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         return create_token(vault, str(payload.get("name") or "cli-token"), str(payload.get("scope") or "write"))
     if action == "token-revoke":
         return revoke_token(vault, str(payload["tokenId"]))
+    if action == "export":
+        return export_bundle_file(
+            vault,
+            str(payload["outPath"]),
+            item_ids=payload.get("itemIds"),
+            include_packs=bool(payload.get("includePacks", True)),
+        )
+    if action == "import":
+        src = Path(str(payload["inPath"])).expanduser().resolve()
+        return import_bundle_bytes(
+            vault,
+            src.read_bytes(),
+            overwrite=bool(payload.get("overwrite", False)),
+            allow_unsafe=bool(payload.get("allowUnsafe", False)),
+        )
+    if action == "git-sync":
+        return git_sync_vault(
+            vault,
+            remote=str(payload.get("remote") or "origin"),
+            branch=str(payload.get("branch") or "main"),
+            message=str(payload.get("message") or "chore(pandora): sync vault"),
+        )
     raise ValueError(f"Ação bridge desconhecida: {action}")
 
 

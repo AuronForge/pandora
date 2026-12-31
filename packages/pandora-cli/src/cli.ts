@@ -65,7 +65,10 @@ function printHelp() {
     rollback <id> Restaura uma revisão anterior (--rev <id>)
     upgrade <id>  Verifica (--check) ou aplica atualização upstream com Security Scanner
     analytics     Exibe telemetria local (Top Skills/Agentes e acessos por canal)
-    token         Gerencia tokens MCP HTTP: token list | create --name "..." --scope read|write | revoke <id>
+    token         Gerencia tokens MCP HTTP: token list | create --name "..." --scope read|write|admin | revoke <id>
+    export        Exporta Vault em pacote .zip verificado por SHA-256 (--out pandora-vault.zip)
+    import <zip>  Importa pacote .zip com verificação SHA-256 e Security Scanner (--overwrite)
+    git-sync      Sincroniza o Vault via Git (commit + pull --rebase + push) (--remote origin --branch main)
     status        Exibe provedores detectados, sincronizações e drift
     mcp-config    Gera snippet JSON pronto para configurar o MCP da Pandora
     doctor        Diagnóstico completo do Vault, índice e provedores
@@ -341,6 +344,40 @@ function main() {
         return;
       }
       throw new Error(`Subcomando token desconhecido: ${sub}`);
+    }
+    case 'export': {
+      const outPath = strFlag(flags, 'out') || 'pandora-vault.zip';
+      console.log(JSON.stringify(client.exportBundle(outPath), null, 2));
+      return;
+    }
+    case 'import': {
+      const inPath = positional[1];
+      if (!inPath) throw new Error('Informe o arquivo .zip para importar.');
+      console.log(
+        JSON.stringify(
+          client.importBundle(inPath, {
+            overwrite: boolFlag(flags, 'overwrite'),
+            allowUnsafe: boolFlag(flags, 'allow-unsafe'),
+          }),
+          null,
+          2
+        )
+      );
+      return;
+    }
+    case 'git-sync': {
+      console.log(
+        JSON.stringify(
+          client.gitSync({
+            remote: strFlag(flags, 'remote'),
+            branch: strFlag(flags, 'branch'),
+            message: strFlag(flags, 'message'),
+          }),
+          null,
+          2
+        )
+      );
+      return;
     }
     case 'status': {
       console.log(JSON.stringify(client.status(strFlag(flags, 'provider') as PandoraProvider | undefined), null, 2));

@@ -537,6 +537,9 @@ export function App() {
           <span className={`stat-pill ${(health?.counts.quarantine ?? 0) > 0 ? 'warn' : ''}`}>
             Quarentena: <strong>{health?.counts.quarantine ?? 0}</strong>
           </span>
+          <a className="btn" href="/api/bundle/export" download="pandora-vault.zip" title="Exportar Vault (.zip)">
+            <DownloadCloud size={14} /> Exportar .zip
+          </a>
           <button
             className="btn"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}

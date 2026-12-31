@@ -27,8 +27,14 @@ from pandora_core.cloner.fetcher import (
     clone_into_quarantine,
 )
 from pandora_core.mcp_server.server import PandoraMCPServer
+from pandora_core.security.hub_sso import (
+    create_hub_handoff_token,
+    get_hub_manifest,
+    verify_hub_handoff_token,
+)
 from pandora_core.security.scanner import scan_content
 from pandora_core.security.tokens import create_token, list_tokens, revoke_token, verify_bearer
+from pandora_core.storage.portability import export_bundle_bytes, git_sync_vault, import_bundle_bytes
 from pandora_core.storage.vault import PandoraVault
 
 
@@ -132,6 +138,25 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                 if path == "/api/tokens":
                     return self._send_json({"tokens": list_tokens(vault)})
 
+                if path == "/api/hub/manifest":
+                    return self._send_json(get_hub_manifest())
+
+                if path == "/api/hub/identity":
+                    auth = self.headers.get("Authorization") or ""
+                    tok = auth[7:].strip() if auth.startswith("Bearer ") else (qs.get("token") or [""])[0]
+                    return self._send_json({"authenticated": True, "identity": verify_hub_handoff_token(tok)})
+
+                if path == "/api/bundle/export":
+                    raw_zip, _ = export_bundle_bytes(vault)
+                    self.send_response(200)
+                    self._cors_headers()
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", 'attachment; filename="pandora-vault.zip"')
+                    self.send_header("Content-Length", str(len(raw_zip)))
+                    self.end_headers()
+                    self.wfile.write(raw_zip)
+                    return
+
                 if path == "/api/packs":
                     packs = vault.list_packs()
                     return self._send_json({"count": len(packs), "packs": [p.to_dict() for p in packs]})
@@ -229,8 +254,34 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                     return
 
                 if path == "/api/tokens":
-                    tok = create_token(vault, str(body.get("name") or "mcp-client"), str(body.get("scope") or "write"))
+                    tok = create_token(
+                        vault,
+                        str(body.get("name") or "mcp-client"),
+                        str(body.get("scope") or "write"),
+                        role=str(body.get("role") or "editor"),
+                        team=str(body.get("team") or "default"),
+                        allowed_tags=body.get("allowedTags") or [],
+                    )
                     return self._send_json(tok, status=201)
+
+                if path == "/api/hub/handoff":
+                    return self._send_json(
+                        create_hub_handoff_token(
+                            str(body["email"]),
+                            role=str(body.get("role") or "editor"),
+                            ttl_seconds=int(body.get("ttlSeconds") or 300),
+                        )
+                    )
+
+                if path == "/api/git/sync":
+                    return self._send_json(
+                        git_sync_vault(
+                            vault,
+                            remote=str(body.get("remote") or "origin"),
+                            branch=str(body.get("branch") or "main"),
+                            message=str(body.get("message") or "chore(pandora): sync vault"),
+                        )
+                    )
 
                 if path.startswith("/api/items/") and path.endswith("/upgrade"):
                     item_id = path.split("/")[3]

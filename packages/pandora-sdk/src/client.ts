@@ -308,4 +308,22 @@ export class PandoraClient {
   revokeToken(tokenId: string) {
     return this.callBridge<{ revoked: string }>('token-revoke', { tokenId });
   }
+
+  exportBundle(outPath: string, opts: { itemIds?: string[]; includePacks?: boolean } = {}) {
+    return this.callBridge<{ outputPath: string; bytes: number; manifest: Record<string, unknown> }>('export', {
+      outPath,
+      ...opts,
+    });
+  }
+
+  importBundle(inPath: string, opts: { overwrite?: boolean; allowUnsafe?: boolean } = {}) {
+    return this.callBridge<{ importedItems: Array<Record<string, unknown>>; importedPacks: string[]; skipped: Array<Record<string, string>> }>(
+      'import',
+      { inPath, ...opts }
+    );
+  }
+
+  gitSync(opts: { remote?: string; branch?: string; message?: string } = {}) {
+    return this.callBridge<{ vault: string; committed: boolean; pull: string; push: string }>('git-sync', opts);
+  }
 }

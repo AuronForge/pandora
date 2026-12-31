@@ -21,9 +21,17 @@ def _save_config(vault: PandoraVault, cfg: dict[str, Any]) -> None:
     vault.config_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def create_token(vault: PandoraVault, name: str, scope: str = "write") -> dict[str, Any]:
-    if scope not in ("read", "write"):
-        raise ValueError("Escopo inválido. Use 'read' ou 'write'.")
+def create_token(
+    vault: PandoraVault,
+    name: str,
+    scope: str = "write",
+    *,
+    role: str = "editor",
+    team: str = "default",
+    allowed_tags: list[str] | None = None,
+) -> dict[str, Any]:
+    if scope not in ("read", "write", "admin"):
+        raise ValueError("Escopo inválido. Use 'read', 'write' ou 'admin'.")
     cfg = _load_config(vault)
     tokens: list[dict[str, Any]] = list(cfg.get("tokens") or [])
     raw = f"pnd_{secrets.token_urlsafe(24)}"
@@ -34,6 +42,9 @@ def create_token(vault: PandoraVault, name: str, scope: str = "write") -> dict[s
         "prefix": raw[:12],
         "hash": _hash_token(raw),
         "scope": scope,
+        "role": role,
+        "team": team.strip() or "default",
+        "allowedTags": [str(t).strip() for t in (allowed_tags or []) if str(t).strip()],
         "createdAt": utc_now(),
     }
     tokens.append(record)
@@ -44,6 +55,9 @@ def create_token(vault: PandoraVault, name: str, scope: str = "write") -> dict[s
         "name": record["name"],
         "prefix": record["prefix"],
         "scope": record["scope"],
+        "role": record["role"],
+        "team": record["team"],
+        "allowedTags": record["allowedTags"],
         "createdAt": record["createdAt"],
         "token": raw,
     }
@@ -57,6 +71,9 @@ def list_tokens(vault: PandoraVault) -> list[dict[str, Any]]:
             "name": t["name"],
             "prefix": t["prefix"],
             "scope": t.get("scope", "write"),
+            "role": t.get("role", "editor"),
+            "team": t.get("team", "default"),
+            "allowedTags": t.get("allowedTags", []),
             "createdAt": t.get("createdAt", ""),
         }
         for t in (cfg.get("tokens") or [])

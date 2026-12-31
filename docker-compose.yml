@@ -1,0 +1,15 @@
+services:
+  pandora:
+    build: .
+    container_name: pandora-auronforge
+    ports:
+      - "${PANDORA_PORT:-4305}:4305"
+    environment:
+      PANDORA_VAULT: /data/vault
+      AURONFORGE_HUB_SSO_SECRET: ${AURONFORGE_HUB_SSO_SECRET:-auronforge-dev-hub-secret}
+    volumes:
+      - pandora_data:/data/vault
+    restart: unless-stopped
+
+volumes:
+  pandora_data:

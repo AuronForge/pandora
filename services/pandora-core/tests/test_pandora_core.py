@@ -20,8 +20,10 @@ from pandora_core.cloner.fetcher import (
     clone_into_quarantine,
 )
 from pandora_core.mcp_server.server import PandoraMCPServer
+from pandora_core.security.hub_sso import create_hub_handoff_token, get_hub_manifest, verify_hub_handoff_token
 from pandora_core.security.scanner import scan_content
 from pandora_core.security.tokens import create_token, list_tokens, revoke_token, verify_bearer
+from pandora_core.storage.portability import export_bundle_bytes, import_bundle_bytes
 from pandora_core.storage.vault import PandoraVault
 
 
@@ -262,6 +264,29 @@ class PandoraCoreTests(unittest.TestCase):
         ana = self.vault.get_analytics()
         self.assertGreaterEqual(ana["totalEvents"], 2)
         self.assertEqual(ana["topItems"][0]["itemId"], "appsec-pr-review")
+
+    def test_wave4_portability_zip_and_hub_sso(self) -> None:
+        # 1. Export + Import verified SHA-256 bundle into a brand-new vault
+        raw_zip, manifest = export_bundle_bytes(self.vault)
+        self.assertGreaterEqual(manifest["itemsCount"], 3)
+        self.assertGreaterEqual(manifest["packsCount"], 1)
+
+        vault2 = PandoraVault(self.root / "vault-restored")
+        vault2.init(seed_demo=False)
+        res = import_bundle_bytes(vault2, raw_zip)
+        self.assertGreaterEqual(len(res["importedItems"]), 3)
+        self.assertIn("auronforge-starter", res["importedPacks"])
+        self.assertIsNotNone(vault2.get_item("appsec-pr-review"))
+
+        # 2. Hub SSO Manifest + Signed Handoff Token
+        hub_manifest = get_hub_manifest()
+        self.assertEqual(hub_manifest["module"], "pandora")
+        self.assertEqual(hub_manifest["defaultPort"], 4305)
+
+        handoff = create_hub_handoff_token("dev@auronforge.com", role="owner")
+        verified = verify_hub_handoff_token(handoff["token"])
+        self.assertEqual(verified["email"], "dev@auronforge.com")
+        self.assertEqual(verified["role"], "owner")
 
 
 if __name__ == "__main__":
