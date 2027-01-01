@@ -42,6 +42,8 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
     mcp_server = PandoraMCPServer(vault)
 
     class PandoraHTTPHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
@@ -57,6 +59,7 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
             self._cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
 
@@ -249,6 +252,7 @@ def create_handler(vault: PandoraVault, web_dist: Path | None = None):
                     self.send_header("Mcp-Session-Id", session_id)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Connection", "close")
                     self.end_headers()
                     self.wfile.write(raw)
                     return
